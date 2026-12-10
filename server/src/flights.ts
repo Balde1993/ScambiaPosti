@@ -16,10 +16,18 @@ import { MAX_IMAGE_BYTES, readBarcodesInImage } from './barcode.ts';
  * runs here whenever someone joins, picks a companion, answers or leaves.
  * node:sqlite is synchronous and each change runs in one transaction with no await inside,
  * so two requests can never interleave on the same flight.
+ *
+ * One account can hold several passengers of the same flight: its own boarding pass plus those
+ * of people travelling with it (a child, someone without the app). They are linked to each other,
+ * so the matcher treats them as a group to seat together, and the account answers for all of them.
  */
 
+/** Most boarding passes one account can hold on a flight. */
+export const MAX_PASSES = 4;
 
-/** What the app receives: the flight as seen by one passenger. */
+type PaxView = { id: number; name: string; seat: string; pref: Pref; willing: boolean };
+
+/** What the app receives: the flight as seen by one account. */
 export interface FlightView {
   id: string;
   /** e.g. "XY 2381" */
@@ -34,12 +42,15 @@ export interface FlightView {
   cabin: Cabin;
   /** Demonstration flight: other passengers are bots whose answers the app may simulate. */
   demo: boolean;
-  me: { id: number; name: string; seat: string; pref: Pref; willing: boolean };
+  /** My first passenger: the account holder's own pass. */
+  me: PaxView;
+  /** Every passenger this account holds on the flight, `me` first. */
+  mine: PaxView[];
   /** Everyone on the flight (name and seat), for the seat map and the companion search. */
   pax: { id: number; name: string; seat: string; bot: boolean }[];
-  /** The open proposal that involves me, if any (as the one moving, or the one asked to give up a seat). */
+  /** The open proposal that involves one of my passengers, if any. */
   proposal: Proposal | null;
-  /** My group (me + who I want to sit with), if I asked for someone. */
+  /** The group of my first passenger (with my other passengers and who I want to sit with). */
   group: { members: number[]; anchors: string[]; together: boolean; waiting: Waiting | null } | null;
 }
 
@@ -82,13 +93,20 @@ function members(db: DB, flightId: string): Map<number, string> {
   return new Map(rows.map((r) => [Number(r.pax_id), String(r.user_id)]));
 }
 
-const myPaxId = (db: DB, flightId: string, userId: string) =>
-  (db.prepare('SELECT pax_id FROM flight_members WHERE flight_id = ? AND user_id = ?').get(flightId, userId) as { pax_id: number } | undefined)?.pax_id;
+/** The account's passengers on a flight, still on board, in the order they were added. */
+function myPax(db: DB, st: FlightState, flightId: string, userId: string): { id: number; passHash: string | null }[] {
+  const rows = db.prepare('SELECT pax_id, pass_hash FROM flight_members WHERE flight_id = ? AND user_id = ? ORDER BY pax_id')
+    .all(flightId, userId) as { pax_id: number; pass_hash: string | null }[];
+  return rows.map((r) => ({ id: Number(r.pax_id), passHash: r.pass_hash })).filter((r) => byId(st, r.id));
+}
 
-function view(db: DB, row: FlightRow, st: FlightState, paxId: number): FlightView {
-  const me = byId(st, paxId)!;
+function view(db: DB, row: FlightRow, st: FlightState, mine: number[]): FlightView {
+  const pv = (id: number): PaxView => {
+    const p = byId(st, id)!;
+    return { id: p.id, name: p.name, seat: p.seat, pref: p.pref, willing: p.willing };
+  };
   const mem = members(db, row.id);
-  const g = groups(st).find((x) => x.members.includes(paxId));
+  const g = groups(st).find((x) => x.members.includes(mine[0]));
   return {
     id: row.id,
     flight: `${row.carrier} ${row.number}`,
@@ -98,14 +116,15 @@ function view(db: DB, row: FlightRow, st: FlightState, paxId: number): FlightVie
     rows: cabinRows(st.cabin),
     cabin: st.cabin,
     demo: row.demo === 1,
-    me: { id: me.id, name: me.name, seat: me.seat, pref: me.pref, willing: me.willing },
+    me: pv(mine[0]),
+    mine: mine.map(pv),
     pax: st.pax.map((p) => ({ id: p.id, name: p.name, seat: p.seat, bot: !mem.has(p.id) })),
-    proposal: proposalFor(st, paxId) ?? null,
+    proposal: mine.map((id) => proposalFor(st, id)).find(Boolean) ?? null,
     group: g ? { members: g.members, anchors: g.anchors, together: satisfied(st, g), waiting: st.waiting[g.key] ?? null } : null,
   };
 }
 
-/** Applies changed "willing" / "like-for-like" settings to every flight the user is on. */
+/** Applies changed "willing" / "like-for-like" settings to every passenger the user holds. */
 export function syncUserSettings(db: DB, userId: string, s: { willing?: boolean; sameTypeOnly?: boolean }, t: number) {
   if (s.willing === undefined && s.sameTypeOnly === undefined) return;
   const rows = db.prepare('SELECT flight_id, pax_id FROM flight_members WHERE user_id = ?').all(userId) as { flight_id: string; pax_id: number }[];
@@ -124,18 +143,34 @@ export function syncUserSettings(db: DB, userId: string, s: { willing?: boolean;
   }
 }
 
+/**
+ * Takes passengers off a flight. My other passengers stop pointing at them (otherwise the matcher
+ * would keep their old seat as a fixed friend); everyone else's proposals are recomputed.
+ */
+function removeMine(db: DB, st: FlightState, flightId: string, userId: string, ids: number[]) {
+  const gone = new Set(ids);
+  for (const r of myPax(db, st, flightId, userId)) {
+    const p = byId(st, r.id)!;
+    if (!gone.has(p.id) && p.pref?.kind === 'pax' && gone.has(p.pref.id)) p.pref = null;
+  }
+  for (const id of ids) {
+    removePax(st, id);
+    db.prepare('DELETE FROM flight_members WHERE flight_id = ? AND pax_id = ?').run(flightId, id);
+  }
+}
+
 /** Removes the user from every flight (account deletion): their proposals are cancelled and recomputed. */
 export function leaveAllFlights(db: DB, userId: string, t: number) {
-  const rows = db.prepare('SELECT flight_id, pax_id FROM flight_members WHERE user_id = ?').all(userId) as { flight_id: string; pax_id: number }[];
-  for (const r of rows) {
+  const flights = db.prepare('SELECT DISTINCT flight_id FROM flight_members WHERE user_id = ?').all(userId) as { flight_id: string }[];
+  for (const f of flights) {
     tx(db, () => {
-      const row = loadRow(db, r.flight_id);
+      const row = loadRow(db, f.flight_id);
       if (row) {
         const st = loadState(row);
-        removePax(st, Number(r.pax_id));
+        removeMine(db, st, row.id, userId, myPax(db, st, row.id, userId).map((r) => r.id));
         save(db, row.id, st, t);
       }
-      db.prepare('DELETE FROM flight_members WHERE flight_id = ? AND user_id = ?').run(r.flight_id, userId);
+      db.prepare('DELETE FROM flight_members WHERE flight_id = ? AND user_id = ?').run(f.flight_id, userId);
     });
   }
 }
@@ -152,44 +187,53 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
   };
 
   /**
-   * Loads the flight and my passenger, runs `fn` (which may change the state) and saves,
+   * Loads the flight and my passengers, runs `fn` (which may change the state) and saves,
    * all in one transaction. `fn` returns a Response to stop with an error, or nothing.
    */
-  const withMyFlight = (c: Context<AppEnv>, fn: (st: FlightState, meId: number, row: FlightRow) => Response | void) => {
+  const withMyFlight = (c: Context<AppEnv>, fn: (st: FlightState, mine: number[], row: FlightRow) => Response | void) => {
     const userId = c.get('user').id;
     const flightId = c.req.param('id') ?? '';
     return tx(db, () => {
       const row = loadRow(db, flightId);
-      const paxId = row ? myPaxId(db, flightId, userId) : undefined;
-      if (!row || paxId === undefined) return err(c, 404, 'not_on_flight');
+      if (!row) return err(c, 404, 'not_on_flight');
       const st = loadState(row);
-      const stop = fn(st, Number(paxId), row);
+      const mine = myPax(db, st, flightId, userId).map((r) => r.id);
+      if (mine.length === 0) return err(c, 404, 'not_on_flight');
+      const stop = fn(st, mine, row);
       if (stop) return stop;
       save(db, row.id, st, now());
-      return c.json({ flight: view(db, row, st, Number(paxId)) });
+      const after = myPax(db, st, flightId, userId).map((r) => r.id);
+      return after.length ? c.json({ flight: view(db, row, st, after) }) : c.json({ flight: null });
     });
   };
 
   /** The flight the user joined most recently, or null. */
   app.get('/flights/current', (c) => {
-    const m = db.prepare('SELECT flight_id, pax_id FROM flight_members WHERE user_id = ? ORDER BY joined_at DESC LIMIT 1')
-      .get(c.get('user').id) as { flight_id: string; pax_id: number } | undefined;
+    const userId = c.get('user').id;
+    const m = db.prepare('SELECT flight_id FROM flight_members WHERE user_id = ? ORDER BY joined_at DESC LIMIT 1')
+      .get(userId) as { flight_id: string } | undefined;
     const row = m ? loadRow(db, m.flight_id) : undefined;
     if (!m || !row) return c.json({ flight: null });
     const st = loadState(row);
-    if (!byId(st, Number(m.pax_id))) return c.json({ flight: null });
-    return c.json({ flight: view(db, row, st, Number(m.pax_id)) });
+    const mine = myPax(db, st, row.id, userId).map((r) => r.id);
+    return c.json({ flight: mine.length ? view(db, row, st, mine) : null });
+  });
+
+  /** Options shared by both ways of joining. `add`: this pass belongs to someone travelling with me. */
+  const joinOptions = (b: Record<string, unknown>) => ({
+    add: b.add === true,
+    flightId: typeof b.flightId === 'string' ? b.flightId : undefined,
   });
 
   /**
    * Join a flight with the text read from the boarding pass barcode. The server reads it itself,
    * so the seat is the one printed on the pass, not one typed by the user.
-   * Scanning again is how a seat change is registered.
+   * Scanning my own pass again is how a seat change is registered.
    */
   app.post('/flights/join', async (c) => {
     const b = await body(c);
     if (typeof b.barcode !== 'string' || b.barcode.length > 2000) return err(c, 400, 'bad_pass', { reason: 'too_short' });
-    return joinWithBarcode(c, b.barcode);
+    return joinWithBarcode(c, b.barcode, joinOptions(b));
   });
 
   /**
@@ -204,10 +248,10 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
     const texts = await readBarcodesInImage(Buffer.from(b.image, 'base64'));
     if (texts.length === 0) return err(c, 400, 'no_barcode');
     const barcode = texts.find((x) => parseBoardingPass(x, new Date(now())).ok) ?? texts[0];
-    return joinWithBarcode(c, barcode);
+    return joinWithBarcode(c, barcode, joinOptions(b));
   });
 
-  const joinWithBarcode = (c: Context<AppEnv>, barcode: string) => {
+  const joinWithBarcode = (c: Context<AppEnv>, barcode: string, opts: { add: boolean; flightId?: string }) => {
     const t = now();
     const parsed = parseBoardingPass(barcode, new Date(t));
     if (!parsed.ok) return err(c, 400, 'bad_pass', { reason: parsed.error });
@@ -220,6 +264,8 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
     // The pass has the day but not the year: a day already gone means a flight that has left.
     // Demo flights are exempt, so the sample passes keep working all year.
     if (!demo && date < isoDate(new Date(t))) return err(c, 409, 'flight_departed', { date });
+    // A companion's pass must be for the flight I am adding them to.
+    if (opts.add && opts.flightId && opts.flightId !== flightId) return err(c, 409, 'different_flight');
     const passHash = createHmac('sha256', secret)
       .update(['pass', flightId, pass.surname.toUpperCase(), pass.firstName.toUpperCase(), pass.pnr.toUpperCase()].join('|'))
       .digest('hex');
@@ -250,36 +296,56 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
         if (bigger) setCabin(st, bigger);
       }
 
-      // Already on this flight: a new pass with a different seat means the seat was changed.
-      const existing = myPaxId(db, flightId, user.id);
-      if (existing !== undefined && byId(st, Number(existing))) {
-        const reason = changeSeat(st, Number(existing), pass.seat);
-        if (reason) return err(c, 409, 'join_failed', { reason });
-        db.prepare('UPDATE flight_members SET joined_at = ?, pass_hash = ? WHERE flight_id = ? AND user_id = ?').run(t, passHash, flightId, user.id);
-        save(db, flightId, st, t);
-        return c.json({ flight: view(db, row, st, Number(existing)), barcode });
-      }
+      const mine = myPax(db, st, flightId, user.id);
+      const touch = () => db.prepare('UPDATE flight_members SET joined_at = ? WHERE flight_id = ? AND user_id = ?').run(t, flightId, user.id);
+      const reply = () => c.json({ flight: view(db, row!, st, myPax(db, st, flightId, user.id).map((r) => r.id)), barcode });
 
-      const reason = addPax(st, { name: pass.displayName, seat: pass.seat, willing: user.settings.willing, strict: user.settings.sameTypeOnly });
+      // One of my passengers scanned again: a different seat means the seat was changed.
+      // (Rows saved before pass hashes existed are matched by name.)
+      const same = mine.find((r) => r.passHash === passHash || (!r.passHash && byId(st, r.id)!.name === pass.displayName));
+      if (same) {
+        const reason = changeSeat(st, same.id, pass.seat);
+        if (reason) return err(c, 409, 'join_failed', { reason });
+        db.prepare('UPDATE flight_members SET pass_hash = ? WHERE flight_id = ? AND pax_id = ?').run(passHash, flightId, same.id);
+        touch();
+        save(db, flightId, st, t);
+        return reply();
+      }
+      // Someone else's pass: only when explicitly adding a travel companion, never by mistake.
+      if (mine.length > 0 && !opts.add) return err(c, 409, 'other_passenger', { name: pass.displayName });
+      if (mine.length >= MAX_PASSES) return err(c, 409, 'too_many_passes', { max: MAX_PASSES });
+
+      // My passengers are linked to my first one, so the matcher seats them together. Added
+      // quietly and linked both ways before the matcher runs: a passenger who wants the link
+      // needs no confirmation for their own moves.
+      const first = mine.length ? byId(st, mine[0].id)! : undefined;
+      const reason = addPax(st, {
+        name: pass.displayName, seat: pass.seat, willing: user.settings.willing, strict: user.settings.sameTypeOnly,
+        pref: first ? { kind: 'pax', id: first.id } : null,
+      }, true);
       if (reason) return err(c, 409, 'join_failed', { reason });
       const paxId = st.pax[st.pax.length - 1].id;
-      db.prepare(`INSERT INTO flight_members (flight_id, user_id, pax_id, joined_at, pass_hash) VALUES (?, ?, ?, ?, ?)
-                  ON CONFLICT(flight_id, user_id) DO UPDATE SET pax_id = excluded.pax_id, joined_at = excluded.joined_at, pass_hash = excluded.pass_hash`)
+      if (first && !first.pref) {
+        first.pref = { kind: 'pax', id: paxId };
+        first.t = st.ev + st.nextId;
+      }
+      runMatcher(st);
+      db.prepare('INSERT INTO flight_members (flight_id, user_id, pax_id, joined_at, pass_hash) VALUES (?, ?, ?, ?, ?)')
         .run(flightId, user.id, paxId, t, passHash);
+      touch();
       save(db, flightId, st, t);
-      return c.json({ flight: view(db, row, st, paxId), barcode });
+      return reply();
     });
   };
-
 
   /** Who I want to sit next to: a passenger on the app ({ paxId }) or a seat ({ seat }). */
   app.post('/flights/:id/companion', async (c) => {
     const b = await body(c);
-    return withMyFlight(c, (st, meId) => {
-      const me = byId(st, meId)!;
+    return withMyFlight(c, (st, mine) => {
+      const me = byId(st, mine[0])!;
       let pref: Pref;
       if (typeof b.paxId === 'number') {
-        if (b.paxId === meId || !byId(st, b.paxId)) return err(c, 400, 'invalid_companion', { reason: 'unknown_pax' });
+        if (b.paxId === me.id || !byId(st, b.paxId)) return err(c, 400, 'invalid_companion', { reason: 'unknown_pax' });
         pref = { kind: 'pax', id: b.paxId };
       } else if (typeof b.seat === 'string') {
         const seat = normSeat(b.seat);
@@ -296,17 +362,18 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
     });
   });
 
-  /** My answer to a proposal that asks me to move. */
+  /** The answer for one of my passengers asked to move (`paxId`, default: the first one asked). */
   app.post('/flights/:id/proposals/:pid/respond', async (c) => {
     const b = await body(c);
     if (typeof b.accept !== 'boolean') return err(c, 400, 'invalid_answer');
     const pid = Number(c.req.param('pid'));
-    return withMyFlight(c, (st, meId) => {
+    return withMyFlight(c, (st, mine) => {
       const pr = st.props.find((p) => p.id === pid);
       if (!pr) return err(c, 404, 'proposal_not_found');
-      const m = pr.moves.find((x) => x.id === meId);
-      if (!m || m.ok) return err(c, 409, 'nothing_to_answer');
-      respond(st, pid, meId, b.accept as boolean);
+      const asked = pr.moves.filter((x) => mine.includes(x.id) && !x.ok);
+      const m = typeof b.paxId === 'number' ? asked.find((x) => x.id === b.paxId) : asked[0];
+      if (!m) return err(c, 409, 'nothing_to_answer');
+      respond(st, pid, m.id, b.accept as boolean);
     });
   });
 
@@ -316,7 +383,7 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
     if (typeof b.accept !== 'boolean' || typeof b.paxId !== 'number') return err(c, 400, 'invalid_answer');
     const pid = Number(c.req.param('pid'));
     const paxId = b.paxId;
-    return withMyFlight(c, (st, _meId, row) => {
+    return withMyFlight(c, (st, _mine, row) => {
       if (row.demo !== 1) return err(c, 403, 'not_demo');
       if (members(db, row.id).has(paxId)) return err(c, 403, 'real_passenger');
       const pr = st.props.find((p) => p.id === pid);
@@ -326,18 +393,29 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
     });
   });
 
-  /** Leave the flight: my proposals are cancelled and the others recomputed. */
+  /** Remove one of my passengers (e.g. a companion's pass added by mistake). */
+  app.delete('/flights/:id/passengers/:paxId', (c) => {
+    const paxId = Number(c.req.param('paxId'));
+    const userId = c.get('user').id;
+    return withMyFlight(c, (st, mine, row) => {
+      if (!mine.includes(paxId)) return err(c, 404, 'not_your_passenger');
+      removeMine(db, st, row.id, userId, [paxId]);
+    });
+  });
+
+  /** Leave the flight with all my passengers: my proposals are cancelled and the others recomputed. */
   app.delete('/flights/:id/membership', (c) => {
     const userId = c.get('user').id;
     const flightId = c.req.param('id');
     return tx(db, () => {
       const row = loadRow(db, flightId);
-      const paxId = row ? myPaxId(db, flightId, userId) : undefined;
-      if (!row || paxId === undefined) return err(c, 404, 'not_on_flight');
+      if (!row) return err(c, 404, 'not_on_flight');
       const st = loadState(row);
-      removePax(st, Number(paxId));
-      save(db, row.id, st, now());
+      const mine = myPax(db, st, flightId, userId).map((r) => r.id);
+      if (mine.length === 0) return err(c, 404, 'not_on_flight');
+      removeMine(db, st, flightId, userId, mine);
       db.prepare('DELETE FROM flight_members WHERE flight_id = ? AND user_id = ?').run(flightId, userId);
+      save(db, row.id, st, now());
       return c.json({ ok: true });
     });
   });

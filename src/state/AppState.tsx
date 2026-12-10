@@ -30,12 +30,14 @@ interface AppState {
   /** My flight as the server sees it, or null before joining one. */
   flight: FlightView | null;
   me: FlightView['me'] | undefined;
+  /** Every passenger I hold on the flight: my own pass first, then those I added. */
+  mine: FlightView['mine'];
   /** The passenger I asked to sit next to, if any. */
   companion: Pax | undefined;
   /** Seat of a companion who is not on the app. */
   companionSeat: string | null;
   myProposal: Proposal | undefined;
-  /** My own move in the open proposal, when I still have to answer it. */
+  /** The move of one of my passengers in the open proposal, when I still have to answer it. */
   myMove: Move | undefined;
   paxById: (id: number) => Pax | undefined;
   /** Emails a 6-digit code. Throws ApiError. */
@@ -46,9 +48,11 @@ interface AppState {
   /** Deletes the account on the server. Throws ApiError. */
   deleteAccount: () => Promise<void>;
   /** Registers me on the flight of this boarding pass (barcode text). Throws ApiError. */
-  joinFlight: (barcode: string) => Promise<void>;
+  joinFlight: (barcode: string, opts?: { add?: boolean }) => Promise<void>;
   /** Same, from a picture of the pass (base64 JPEG). Throws ApiError. */
-  joinFlightFromImage: (imageBase64: string) => Promise<void>;
+  joinFlightFromImage: (imageBase64: string, opts?: { add?: boolean }) => Promise<void>;
+  /** Takes one of my passengers (a companion's pass) off the flight. Throws ApiError. */
+  removePassenger: (paxId: number) => Promise<void>;
   /** Throws ApiError. */
   chooseCompanion: (target: { paxId: number } | { seat: string }) => Promise<void>;
   /** My answer to the proposal that asks me to move. Throws ApiError. */
@@ -136,7 +140,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!flight) { wasTogether.current = null; return; }
     const pr = flight.proposal;
-    const mine = pr?.moves.find((m) => m.id === flight.me.id && !m.ok);
+    const own = new Set(flight.mine.map((p) => p.id));
+    const mine = pr?.moves.find((m) => own.has(m.id) && !m.ok);
     const name = (id: number) => flight.pax.find((p) => p.id === id)?.name.split(' ')[0] ?? '…';
     const key = pr ? `ask-${flight.id}-${pr.id}` : '';
     if (pr && mine && settings.notifyProposals && !notified.current.has(key)) {
@@ -201,25 +206,37 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       });
   }, [token, refresh]);
 
-  /** After joining: keep the pass (barcode text) on the phone to show its details. */
-  const joined = useCallback(async (f: FlightView, barcode: string) => {
+  /**
+   * After joining: keep my own pass (barcode text) on the phone to show its details.
+   * A companion's pass (`add`) only updates the flight.
+   */
+  const joined = useCallback(async (f: FlightView, barcode: string, add: boolean) => {
+    setFlight(f);
+    if (add) return;
     const parsed = parseBoardingPass(barcode);
     if (parsed.ok) setPassState(parsed.pass);
-    setFlight(f);
     await savePass(barcode).catch(() => {});
     // First boarding pass: the name printed on it becomes the profile name.
     if (user && !user.displayName) saveProfile({ displayName: f.me.name });
   }, [user, saveProfile]);
 
-  const joinFlight = useCallback(async (barcode: string) => {
-    const r = await api.joinFlight(needToken(token), barcode);
-    await joined(r.flight, r.barcode ?? barcode);
-  }, [token, joined]);
+  const joinOpts = useCallback((add?: boolean) => (add && flight ? { add: true, flightId: flight.id } : {}), [flight]);
 
-  const joinFlightFromImage = useCallback(async (imageBase64: string) => {
-    const r = await api.joinFlightFromImage(needToken(token), imageBase64);
-    await joined(r.flight, r.barcode);
-  }, [token, joined]);
+  const joinFlight = useCallback(async (barcode: string, opts: { add?: boolean } = {}) => {
+    const r = await api.joinFlight(needToken(token), barcode, joinOpts(opts.add));
+    await joined(r.flight, r.barcode ?? barcode, !!opts.add);
+  }, [token, joined, joinOpts]);
+
+  const joinFlightFromImage = useCallback(async (imageBase64: string, opts: { add?: boolean } = {}) => {
+    const r = await api.joinFlightFromImage(needToken(token), imageBase64, joinOpts(opts.add));
+    await joined(r.flight, r.barcode, !!opts.add);
+  }, [token, joined, joinOpts]);
+
+  const removePassenger = useCallback(async (paxId: number) => {
+    const tk = needToken(token);
+    if (!flight) throw new ApiError(404, 'not_on_flight', '');
+    setFlight((await api.removePassenger(tk, flight.id, paxId)).flight);
+  }, [token, flight]);
 
   const chooseCompanion = useCallback(async (target: { paxId: number } | { seat: string }) => {
     const tk = needToken(token);
@@ -231,7 +248,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const tk = needToken(token);
     if (!flight?.proposal) throw new ApiError(404, 'proposal_not_found', '');
     try {
-      setFlight((await api.respond(tk, flight.id, flight.proposal.id, accept)).flight);
+      const own = new Set(flight.mine.map((p) => p.id));
+      const asked = flight.proposal.moves.find((m) => own.has(m.id) && !m.ok);
+      setFlight((await api.respond(tk, flight.id, flight.proposal.id, accept, asked?.id)).flight);
     } catch (e) {
       refresh();
       throw e;
@@ -257,15 +276,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const paxById = (id: number) => flight?.pax.find((p) => p.id === id);
     const companion = me?.pref?.kind === 'pax' ? paxById(me.pref.id) : undefined;
     const myProposal = flight?.proposal ?? undefined;
+    const mine = flight?.mine ?? [];
     return {
-      authReady, user, email: user?.email ?? null, pass, settings, flight, me, companion,
+      authReady, user, email: user?.email ?? null, pass, settings, flight, me, mine, companion,
       companionSeat: me?.pref?.kind === 'seat' ? me.pref.seat : null,
       myProposal,
-      myMove: myProposal?.moves.find((m) => m.id === me?.id && !m.ok),
+      myMove: myProposal?.moves.find((m) => mine.some((p) => p.id === m.id) && !m.ok),
       paxById,
-      startLogin, verifyLogin, signOut, deleteAccount, joinFlight, joinFlightFromImage, chooseCompanion, answer, answerFor, updateSettings,
+      startLogin, verifyLogin, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings,
     };
-  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, signOut, deleteAccount, joinFlight, joinFlightFromImage, chooseCompanion, answer, answerFor, updateSettings]);
+  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

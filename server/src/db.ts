@@ -68,15 +68,18 @@ export function openDb(path: string): DB {
     );
 
     -- Which account is which passenger. Passengers without a row here are demo "bots".
+    -- One account can hold several passengers of a flight (its own pass + a companion's).
     CREATE TABLE IF NOT EXISTS flight_members (
       flight_id TEXT NOT NULL REFERENCES flights(id) ON DELETE CASCADE,
       user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       pax_id    INTEGER NOT NULL,
       joined_at INTEGER NOT NULL,
-      PRIMARY KEY (flight_id, user_id)
+      pass_hash TEXT,
+      PRIMARY KEY (flight_id, pax_id)
     );
-    CREATE INDEX IF NOT EXISTS flight_members_user ON flight_members(user_id, joined_at);
   `);
+  allowSeveralPassengersPerAccount(db);
+  db.exec('CREATE INDEX IF NOT EXISTS flight_members_user ON flight_members(user_id, joined_at)');
   // Columns added after the first version: bring databases created earlier up to date.
   addColumn(db, 'users', 'locale', "TEXT NOT NULL DEFAULT 'it'");
   addColumn(db, 'login_codes', 'locale', "TEXT NOT NULL DEFAULT 'it'");
@@ -85,7 +88,36 @@ export function openDb(path: string): DB {
   return db;
 }
 
+/**
+ * Databases created before: flight_members was keyed by (flight, account), one passenger each.
+ * SQLite can't change a primary key, so the table is rebuilt keyed by (flight, passenger).
+ */
+function allowSeveralPassengersPerAccount(db: DB) {
+  const cols = db.prepare('PRAGMA table_info(flight_members)').all() as { name: string; pk: number }[];
+  if (!cols.some((c) => c.name === 'user_id' && c.pk > 0)) return;
+  const hasHash = cols.some((c) => c.name === 'pass_hash');
+  db.exec(`
+    BEGIN;
+    CREATE TABLE flight_members_new (
+      flight_id TEXT NOT NULL REFERENCES flights(id) ON DELETE CASCADE,
+      user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      pax_id    INTEGER NOT NULL,
+      joined_at INTEGER NOT NULL,
+      pass_hash TEXT,
+      PRIMARY KEY (flight_id, pax_id)
+    );
+    INSERT INTO flight_members_new (flight_id, user_id, pax_id, joined_at, pass_hash)
+      SELECT flight_id, user_id, pax_id, joined_at, ${hasHash ? 'pass_hash' : 'NULL'} FROM flight_members;
+    DROP TABLE flight_members;
+    ALTER TABLE flight_members_new RENAME TO flight_members;
+    COMMIT;
+  `);
+}
+
 function addColumn(db: DB, table: string, column: string, type: string) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 }
+
+/** For tests: runs the flight_members migration on a bare database. */
+export const migrateForTest = (db: DB) => allowSeveralPassengersPerAccount(db);

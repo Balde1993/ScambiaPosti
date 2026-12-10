@@ -27,7 +27,7 @@ function setup() {
     const token = (await call('POST', '/auth/verify', { email, code })).json.token as string;
     return {
       token,
-      join: (barcode: string) => call('POST', '/flights/join', { barcode }, token),
+      join: (barcode: string, extra: object = {}) => call('POST', '/flights/join', { barcode, ...extra }, token),
       current: async () => (await call('GET', '/flights/current', undefined, token)).json.flight,
       companion: (id: string, target: object) => call('POST', `/flights/${id}/companion`, target, token),
       respond: (id: string, pid: number, accept: boolean) => call('POST', `/flights/${id}/proposals/${pid}/respond`, { accept }, token),
@@ -313,4 +313,91 @@ test('joining from a picture of the pass (PDF417, Aztec, QR); unreadable picture
   assert.equal((await u.call('POST', '/flights/join-image', { image: await picture('hello world', 'QRCode') })).json.error, 'bad_pass');
   assert.equal((await u.call('POST', '/flights/join-image', {})).json.error, 'bad_image');
   assert.equal((await u.call('POST', '/flights/join-image', { image: 'A'.repeat(12 * 1024 * 1024) })).json.error, 'image_too_large');
+});
+
+test('two passes on one account: they become a group and their own moves need no confirmation', async () => {
+  const s = setup();
+  const marta = await s.user('marta@b.it');
+  const bruno = await s.user('bruno@b.it');
+  await bruno.patch({ sameTypeOnly: false });
+  const f = (await marta.join(pass('ROSSI/MARTA', '14B'))).json.flight;
+  await bruno.join(pass('NERI/BRUNO', '31C'));
+  // Marta adds the pass of her son, who has no phone.
+  const r = await marta.join(pass('ROSSI/LEO', '31B'), { add: true, flightId: f.id });
+  assert.equal(r.status, 200);
+  const v = r.json.flight;
+  assert.deepEqual(v.mine.map((p: any) => [p.name, p.seat]), [['Marta R.', '14B'], ['Leo R.', '31B']]);
+  assert.equal(v.me.name, 'Marta R.');
+  assert.ok(v.group.members.includes(v.mine[1].id), 'Marta and Leo are one group');
+  assert.ok(v.proposal, 'a swap is proposed right away');
+  const own = v.proposal.moves.filter((m: any) => v.mine.some((p: any) => p.id === m.id));
+  assert.ok(own.every((m: any) => m.ok), 'Marta does not have to confirm her own moves');
+  const fb = await bruno.current();
+  assert.equal(fb.pax.filter((p: any) => !p.bot).length, 3);
+
+  await bruno.respond(fb.id, v.proposal.id, true);
+  const done = await marta.current();
+  assert.equal(done.group.together, true);
+  assert.deepEqual(done.mine.map((p: any) => p.seat).sort(), ['31B', '31C']);
+});
+
+test('adding a pass: guards against mistakes', async () => {
+  const s = setup();
+  const marta = await s.user('marta@b.it');
+  const f = (await marta.join(pass('ROSSI/MARTA', '14B'))).json.flight;
+  // Someone else's pass without saying "add": refused, the app offers to add it.
+  const r = await marta.join(pass('ROSSI/LEO', '31B'));
+  assert.equal(r.json.error, 'other_passenger');
+  assert.equal(r.json.name, 'Leo R.');
+  // A pass for another flight cannot be added to this one.
+  assert.equal((await marta.join(pass('ROSSI/LEO', '31B', { flight: '0200' }), { add: true, flightId: f.id })).json.error, 'different_flight');
+  // At most 4 passes per account.
+  for (const [n, seat] of [['A', '20A'], ['B', '20B'], ['C', '20C']]) assert.equal((await marta.join(pass(`ROSSI/${n}`, seat), { add: true, flightId: f.id })).status, 200);
+  assert.equal((await marta.join(pass('ROSSI/D', '20D'), { add: true, flightId: f.id })).json.error, 'too_many_passes');
+  // Scanning one of my passes again with a new seat moves that passenger only.
+  const moved = (await marta.join(pass('ROSSI/B', '22E'), { add: true, flightId: f.id })).json.flight;
+  assert.equal(moved.mine.find((p: any) => p.name === 'B R.').seat, '22E');
+  assert.equal(moved.mine.length, 4);
+});
+
+test('answers only for my own passengers; removing a pass and leaving the flight', async () => {
+  const s = setup();
+  const marta = await s.user('marta@b.it');
+  const anna = await s.user('anna@b.it');
+  const bruno = await s.user('bruno@b.it');
+  await bruno.patch({ sameTypeOnly: false });
+  const f = (await marta.join(pass('ROSSI/MARTA', '5A'))).json.flight;
+  const leo = (await marta.join(pass('ROSSI/LEO', '31C'), { add: true, flightId: f.id })).json.flight.mine[1];
+  // Anna wants to sit with Bruno; Marta cannot answer for Bruno.
+  const fa = (await anna.join(pass('BIANCHI/ANNA', '14B'))).json.flight;
+  const fb = (await bruno.join(pass('NERI/BRUNO', '20B'))).json.flight;
+  const pr = (await anna.companion(fa.id, { paxId: fb.me.id })).json.flight.proposal;
+  if (pr) assert.equal((await marta.call('POST', `/flights/${f.id}/proposals/${pr.id}/respond`, { accept: true, paxId: fb.me.id })).status, 409);
+
+  // Remove Leo: Marta stays, no longer linked to him.
+  const after = (await marta.call('DELETE', `/flights/${f.id}/passengers/${leo.id}`)).json.flight;
+  assert.deepEqual(after.mine.map((p: any) => p.name), ['Marta R.']);
+  assert.equal(after.me.pref, null);
+  assert.equal(after.group, null);
+  assert.equal((await marta.call('DELETE', `/flights/${f.id}/passengers/${fb.me.id}`)).status, 404, 'not my passenger');
+  // Leaving the flight takes all my passengers off.
+  await marta.join(pass('ROSSI/LEO', '31C'), { add: true, flightId: f.id });
+  assert.equal((await marta.call('DELETE', `/flights/${f.id}/membership`)).status, 200);
+  assert.equal(await marta.current(), null);
+  assert.ok(!(await anna.current()).pax.some((p: any) => p.name === 'Leo R.' || p.name === 'Marta R.'));
+});
+
+test('databases from before: one passenger per account is migrated', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const raw = new DatabaseSync(':memory:');
+  raw.exec(`CREATE TABLE users (id TEXT PRIMARY KEY); CREATE TABLE flights (id TEXT PRIMARY KEY);
+            INSERT INTO users VALUES ('u1'); INSERT INTO flights VALUES ('F1');
+            CREATE TABLE flight_members (flight_id TEXT NOT NULL, user_id TEXT NOT NULL, pax_id INTEGER NOT NULL,
+            joined_at INTEGER NOT NULL, pass_hash TEXT, PRIMARY KEY (flight_id, user_id));
+            INSERT INTO flight_members VALUES ('F1', 'u1', 7, 1, 'h');`);
+  const { migrateForTest } = await import('./db.ts');
+  migrateForTest(raw);
+  const pk = (raw.prepare('PRAGMA table_info(flight_members)').all() as { name: string; pk: number }[]).filter((c) => c.pk > 0).map((c) => c.name);
+  assert.deepEqual(pk, ['flight_id', 'pax_id']);
+  assert.deepEqual({ ...(raw.prepare('SELECT * FROM flight_members').get() as object) }, { flight_id: 'F1', user_id: 'u1', pax_id: 7, joined_at: 1, pass_hash: 'h' });
 });

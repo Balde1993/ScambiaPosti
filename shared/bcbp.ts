@@ -92,3 +92,10 @@ export const SAMPLE_PASS = 'M1ROSSI/MARTA         EXY7K2Q FCOBCNXY 2381 352Y014C
 
 /** Second sample, on a wide-body (3-3-3): ROSSI/MARTA, FCO→JFK on XY 1500, 18 December, seat 24E. */
 export const SAMPLE_PASS_WIDE = 'M1ROSSI/MARTA         EXY7K2Q FCOJFKXY 1500 352Y024E0042 100';
+
+/**
+ * Samples for "add the pass of someone travelling with me": ROSSI/LEO on the same demo flights,
+ * far from Marta (27E on XY 2381, 40H on XY 1500).
+ */
+export const SAMPLE_COMPANION_PASS = 'M1ROSSI/LEO           EXY7K2Q FCOBCNXY 2381 352Y027E0043 100';
+export const SAMPLE_COMPANION_PASS_WIDE = 'M1ROSSI/LEO           EXY7K2Q FCOJFKXY 1500 352Y040H0043 100';

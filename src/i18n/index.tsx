@@ -60,7 +60,7 @@ export function useI18n(): I18n {
 
 const SERVER_ERRORS = new Set(['invalid_email', 'invalid_code', 'code_expired', 'too_many_attempts', 'rate_limited', 'mail_failed', 'unauthorized', 'server_error',
   'not_on_flight', 'proposal_not_found', 'nothing_to_answer', 'invalid_companion',
-  'flight_departed', 'pass_in_use', 'no_barcode', 'bad_image', 'image_too_large']);
+  'flight_departed', 'pass_in_use', 'no_barcode', 'bad_image', 'image_too_large', 'different_flight']);
 
 /** Text for an API error in the current language. The server's own message is the last resort. */
 export function errorText(t: Translate, e: unknown): string {

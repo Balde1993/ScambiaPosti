@@ -14,11 +14,13 @@ export interface DemoFlight {
   cabin: CabinId;
   /** Seat on the app's sample pass for this flight: kept free. */
   sampleSeat: string;
+  /** Seat on the sample companion pass (Leo, travelling with Marta): kept free. */
+  companionSeat: string;
 }
 
 export const DEMO_FLIGHTS: DemoFlight[] = [
-  { carrier: 'XY', number: '2381', cabin: 'narrow-33', sampleSeat: '14C' },
-  { carrier: 'XY', number: '1500', cabin: 'wide-333', sampleSeat: '24E' },
+  { carrier: 'XY', number: '2381', cabin: 'narrow-33', sampleSeat: '14C', companionSeat: '27E' },
+  { carrier: 'XY', number: '1500', cabin: 'wide-333', sampleSeat: '24E', companionSeat: '40H' },
 ];
 
 export const demoFlightFor = (carrier: string, number: string) =>
@@ -30,7 +32,7 @@ export function createDemoFlight(demo: DemoFlight = DEMO_FLIGHTS[0]): FlightStat
   const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
   const first = ['Alessio', 'Beatrice', 'Carlo', 'Daria', 'Emma', 'Fabio', 'Gaia', 'Ivan', 'Lara', 'Matteo', 'Noemi', 'Omar', 'Pietro', 'Rita', 'Simone', 'Teresa', 'Vera', 'Walter', 'Zoe', 'Bruno'];
   // Seats kept free for the scripted passengers below and for the sample pass.
-  const reserved = new Set([demo.sampleSeat, '31A', '31B', '31C', '22A', '7F']);
+  const reserved = new Set([demo.sampleSeat, demo.companionSeat, '31A', '31B', '31C', '22A', '7F']);
   for (const seat of allSeats(st.cabin)) {
     if (reserved.has(seat) || rnd() > 0.2) continue;
     addPax(st, { name: `${first[Math.floor(rnd() * first.length)]} ${'BCDFGLMNPRST'[Math.floor(rnd() * 12)]}.`, seat, willing: rnd() > 0.25 }, true);

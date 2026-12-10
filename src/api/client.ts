@@ -37,13 +37,17 @@ export interface FlightView {
   cabin: Cabin;
   /** Demonstration flight: other passengers are bots whose answers I give from the app. */
   demo: boolean;
+  /** My first passenger: the account holder's own pass. */
   me: { id: number; name: string; seat: string; pref: Pref; willing: boolean };
+  /** Every passenger this account holds on the flight (own pass + companions'), `me` first. */
+  mine: { id: number; name: string; seat: string; pref: Pref; willing: boolean }[];
   pax: { id: number; name: string; seat: string; bot: boolean }[];
   /** The open proposal that involves me, if any. */
   proposal: Proposal | null;
   group: { members: number[]; anchors: string[]; together: boolean; waiting: Waiting | null } | null;
 }
 type F = { flight: FlightView };
+export type JoinOpts = { add?: boolean; flightId?: string };
 
 export class ApiError extends Error {
   status: number;
@@ -114,14 +118,20 @@ export const api = {
 
   currentFlight: (token: string) => request<{ flight: FlightView | null }>('GET', '/flights/current', { token }),
   /** The server reads the barcode itself: the seat is the one printed on the pass. */
-  joinFlight: (token: string, barcode: string) => request<F & { barcode: string }>('POST', '/flights/join', { token, body: { barcode } }),
+  /** `add`: the pass of someone travelling with me, on my current flight `flightId`. */
+  joinFlight: (token: string, barcode: string, opts: JoinOpts = {}) =>
+    request<F & { barcode: string }>('POST', '/flights/join', { token, body: { barcode, ...opts } }),
   /** A picture of the pass (base64 JPEG): the server finds and reads the barcode, then discards the picture. */
-  joinFlightFromImage: (token: string, imageBase64: string) =>
-    request<F & { barcode: string }>('POST', '/flights/join-image', { token, body: { image: imageBase64 }, timeoutMs: 45_000 }),
+  joinFlightFromImage: (token: string, imageBase64: string, opts: JoinOpts = {}) =>
+    request<F & { barcode: string }>('POST', '/flights/join-image', { token, body: { image: imageBase64, ...opts }, timeoutMs: 45_000 }),
+  /** Takes one of my passengers off the flight. */
+  removePassenger: (token: string, flightId: string, paxId: number) =>
+    request<{ flight: FlightView | null }>('DELETE', `/flights/${encodeURIComponent(flightId)}/passengers/${paxId}`, { token }),
   chooseCompanion: (token: string, flightId: string, target: { paxId: number } | { seat: string }) =>
     request<F>('POST', `/flights/${encodeURIComponent(flightId)}/companion`, { token, body: target }),
-  respond: (token: string, flightId: string, proposalId: number, accept: boolean) =>
-    request<F>('POST', `/flights/${encodeURIComponent(flightId)}/proposals/${proposalId}/respond`, { token, body: { accept } }),
+  /** The answer for one of my passengers (`paxId`). */
+  respond: (token: string, flightId: string, proposalId: number, accept: boolean, paxId?: number) =>
+    request<F>('POST', `/flights/${encodeURIComponent(flightId)}/proposals/${proposalId}/respond`, { token, body: { accept, paxId } }),
   /** Demo flights only: answer for a simulated passenger. */
   simulate: (token: string, flightId: string, proposalId: number, paxId: number, accept: boolean) =>
     request<F>('POST', `/flights/${encodeURIComponent(flightId)}/proposals/${proposalId}/simulate`, { token, body: { paxId, accept } }),

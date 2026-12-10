@@ -16,7 +16,7 @@ const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
  */
 export default function Request() {
   const { t } = useI18n();
-  const { me, flight, myProposal, myMove, paxById, answer, answerFor } = useApp();
+  const { me, mine, flight, myProposal, myMove, paxById, answer, answerFor } = useApp();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<unknown>(null);
   if (!me || !flight || !myProposal) return <Redirect href="/" />;
@@ -26,7 +26,8 @@ export default function Request() {
   const move = myMove ?? (flight.demo ? botMove : undefined);
   const who = move ? paxById(move.id) : undefined;
   if (!move || !who) return <Redirect href="/waiting" />;
-  const forMe = move.id === me.id;
+  // One of my passengers (me, or a companion whose pass I added): I answer for them.
+  const forMe = mine.some((p) => p.id === move.id);
 
   // Who asked (the group member who already agreed) and who they want to sit with.
   const askerId = myProposal.moves.find((m) => m.role === 'member' && m.ok)?.id ?? myProposal.members.find((id) => id !== move.id);
@@ -72,7 +73,8 @@ export default function Request() {
 
   return (
     <Screen>
-      {forMe ? null : <Chip label={t('request.viewOf', { name: who.name, seat: move.from })} color="#6b3fd6" bg="#f1ebff" />}
+      {!forMe ? <Chip label={t('request.viewOf', { name: who.name, seat: move.from })} color="#6b3fd6" bg="#f1ebff" />
+        : move.id !== me.id ? <Chip label={t('request.forPax', { name: who.name, seat: move.from })} color={C.blue} bg="#e8efff" /> : null}
       <Title style={{ fontSize: 36, lineHeight: 39 }}>{t('request.title')}</Title>
       <P style={{ fontSize: 17, lineHeight: 25 }}>
         {imTheFriend
