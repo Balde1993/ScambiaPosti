@@ -38,4 +38,11 @@ serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => {
     .map((a) => `http://${a!.address}:${port}`);
   console.log(`Scambiaposti API in ascolto su http://localhost:${port}`);
   if (lan.length) console.log(`Dall'iPhone (stessa rete Wi-Fi): ${lan.join(', ')}`);
+  console.log(process.env.RESEND_API_KEY
+    ? `Email: invio reale con Resend, mittente ${process.env.MAIL_FROM}`
+    : 'Email: non inviate, il codice compare qui nel terminale (RESEND_API_KEY vuota in server/.env)');
+  // Resend only sends from domains you have verified: a personal mailbox can't be the sender.
+  const fromDomain = /@([^>\s]+)/.exec(process.env.MAIL_FROM ?? '')?.[1]?.toLowerCase();
+  if (process.env.RESEND_API_KEY && fromDomain && /^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|libero|virgilio|tiscali)\./.test(fromDomain))
+    console.warn(`ATTENZIONE: MAIL_FROM usa ${fromDomain}, che Resend non può verificare. Senza un dominio tuo usa: MAIL_FROM="Scambiaposti <onboarding@resend.dev>"`);
 });

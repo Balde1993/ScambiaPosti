@@ -142,7 +142,7 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     try {
       await mailer(email, code, locale);
     } catch (err) {
-      console.error(err);
+      console.error(`Invio del codice a ${email} fallito:`, err instanceof Error ? err.message : err);
       return fail(c, 502, 'mail_failed', 'Non riusciamo a inviare l’email in questo momento. Riprova tra poco.');
     }
     db.prepare(`INSERT INTO login_codes (email, code_hash, expires_at, attempts, sent_at, locale) VALUES (?, ?, ?, 0, ?, ?)
