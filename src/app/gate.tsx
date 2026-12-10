@@ -14,12 +14,12 @@ export default function Gate() {
   const { t, lang: appLang } = useI18n();
   const { me, flight, companion, companionSeat } = useApp();
   const [lang, setLang] = useState<MsgLang>(appLang);
-  if (!me) return <Redirect href="/" />;
+  if (!me || !flight) return <Redirect href="/" />;
 
   const friendSeat = companion?.seat ?? companionSeat ?? '';
-  const ask = flight?.group?.waiting?.ask ?? [];
+  const ask = flight.group?.waiting?.ask ?? [];
   const mine = me.seat;
-  const kind = typeOf(mine);
+  const kind = typeOf(flight, mine);
   const kindT: Record<MsgLang, string> = {
     it: kind, en: kind === 'finestrino' ? 'window' : kind === 'corridoio' ? 'aisle' : 'middle',
     es: kind === 'finestrino' ? 'ventana' : kind === 'corridoio' ? 'pasillo' : 'centro',

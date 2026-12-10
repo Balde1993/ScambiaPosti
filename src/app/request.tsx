@@ -38,9 +38,9 @@ export default function Request() {
   const imTheFriend = move.role === 'member';
 
   const rowsGained = parseInt(move.from, 10) - parseInt(move.to, 10);
-  const sameType = typeOf(move.from) === typeOf(move.to);
+  const sameType = typeOf(flight, move.from) === typeOf(flight, move.to);
   const othersPending = myProposal.moves.filter((m) => !m.ok && m.id !== who.id).length;
-  const seatType = (seat: string) => t(`seat.${typeOf(seat)}`);
+  const seatType = (seat: string) => t(`seat.${typeOf(flight, seat)}`);
 
   const reply = async (yes: boolean) => {
     setBusy(true);

@@ -46,7 +46,7 @@ export default function Flight() {
             <Text style={s.label}>{t('flight.seat')}</Text>
             <Text style={{ fontSize: 32, fontWeight: '800', color: C.ink }}>{pass.seat}</Text>
           </View>
-          <Chip label={t('flight.seatChip', { type: cap(t(`seat.${typeOf(pass.seat)}`)), row: parseInt(pass.seat, 10) })} />
+          <Chip label={t('flight.seatChip', { type: cap(t(`seat.${typeOf(flight, pass.seat)}`)), row: parseInt(pass.seat, 10) })} />
         </View>
       </View>
 
@@ -54,6 +54,11 @@ export default function Flight() {
         <Text style={{ fontSize: 28, fontWeight: '800', color: C.blue }}>{count}</Text>
         <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, color: C.ink }}>{t('flight.users', { count })}</Text>
       </View>
+      <Text style={{ fontSize: 14, lineHeight: 20, color: C.mute }}>
+        {flight.cabin.guessed
+          ? t('flight.cabinGuessed', { config: flight.cabin.config })
+          : t('flight.cabin', { config: flight.cabin.config, examples: flight.cabin.examples })}
+      </Text>
       {flight.demo ? <Text style={{ fontSize: 14, lineHeight: 20, color: C.mute }}>{t('flight.demoNote')}</Text> : null}
 
       <View style={[s.row, { justifyContent: 'space-between' }]}>

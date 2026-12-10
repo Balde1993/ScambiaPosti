@@ -3,6 +3,7 @@ import { Pressable, Share, Text, TextInput, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import { errorText, useI18n } from '@/i18n';
 import { normSeat, typeOf } from '@shared/matcher';
+import { seatExists } from '@shared/cabin';
 import { useApp } from '@/state/AppState';
 import { BackButton, Button, C, P, Screen, Segmented, Title, s } from '@/ui/kit';
 
@@ -44,7 +45,7 @@ export default function Companion() {
 
   const pickSeat = () => {
     const n = normSeat(seat);
-    if (!n || parseInt(n, 10) > flight.rows) return setErr('invalid');
+    if (!n || !seatExists(flight.cabin, n)) return setErr('invalid');
     if (n === me.seat) return setErr('own');
     const someone = flight.pax.find((p) => p.seat === n);
     choose(someone ? { paxId: someone.id } : { seat: n });
@@ -74,7 +75,7 @@ export default function Companion() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 17, fontWeight: '700', color: C.ink }}>{p.name}</Text>
-                <Text style={{ fontSize: 14, color: C.mute }}>{t('companion.resultSeat', { seat: p.seat, type: t(`seat.${typeOf(p.seat)}`) })}</Text>
+                <Text style={{ fontSize: 14, color: C.mute }}>{t('companion.resultSeat', { seat: p.seat, type: t(`seat.${typeOf(flight, p.seat)}`) })}</Text>
               </View>
               <Text style={{ fontSize: 22, color: C.mute }}>›</Text>
             </Pressable>
@@ -92,7 +93,7 @@ export default function Companion() {
           </View>
           {err ? (
             <Text accessibilityLiveRegion="polite" style={{ color: '#c2321b', fontWeight: '600' }}>
-              {err === 'own' ? t('companion.ownSeat') : t('companion.seatInvalid', { rows: flight.rows })}
+              {err === 'own' ? t('companion.ownSeat') : t('companion.seatInvalid', { rows: flight.rows, config: flight.cabin.config })}
             </Text>
           ) : null}
           <Button label={t('companion.findSwap')} busy={busy} onPress={pickSeat} />

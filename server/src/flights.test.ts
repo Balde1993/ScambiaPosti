@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SAMPLE_PASS } from '../../shared/bcbp.ts';
+import { SAMPLE_PASS, SAMPLE_PASS_WIDE } from '../../shared/bcbp.ts';
 import { createApp } from './app.ts';
 import { openDb } from './db.ts';
 
@@ -197,4 +197,40 @@ test('"like-for-like only" (on by default) keeps an aisle passenger out of a mid
   assert.equal((await anna.companion(fa.id, { paxId: fd.me.id })).json.flight.proposal, null, 'Bruno would go from aisle to middle');
   await bruno.patch({ sameTypeOnly: false });
   assert.ok((await anna.current()).proposal, 'once Bruno accepts any seat, the swap is proposed');
+});
+
+test('cabin layouts: the demo wide-body, and a real flight whose layout grows from the passes', async () => {
+  const s = setup();
+  const marta = await s.user('marta@b.it');
+  const w = (await marta.join(SAMPLE_PASS_WIDE)).json.flight;
+  assert.equal(w.flight, 'XY 1500');
+  assert.equal(w.cabin.config, '3-3-3');
+  assert.equal(w.me.seat, '24E');
+  assert.ok(w.pax.some((p: any) => /[HJK]$/.test(p.seat)), 'bots fill all three blocks');
+
+  const anna = await s.user('anna@b.it');
+  const fa = (await anna.join(pass('BIANCHI/ANNA', '14C'))).json.flight;
+  assert.equal(fa.cabin.config, '3-3');
+  assert.equal(fa.cabin.guessed, true);
+  const bruno = await s.user('bruno@b.it');
+  const fb = (await bruno.join(pass('NERI/BRUNO', '41J'))).json.flight;
+  assert.equal(fb.cabin.config, '3-3-3', 'a J seat means two aisles');
+  assert.equal(fb.rows, 50);
+  assert.equal((await anna.current()).cabin.config, '3-3-3', 'everyone on the flight sees the new layout');
+  assert.equal((await anna.companion(fa.id, { seat: '41H' })).status, 200);
+  assert.equal((await anna.companion(fa.id, { seat: '41G' })).json.reason, 'bad_seat', 'no G on a 3-3-3');
+});
+
+test('flights saved before cabin layouts still load', async () => {
+  const s = setup();
+  const anna = await s.user('anna@b.it');
+  const f = (await anna.join(pass('BIANCHI/ANNA', '14C'))).json.flight;
+  const row = s.db.prepare('SELECT state FROM flights WHERE id = ?').get(f.id) as { state: string };
+  const old = JSON.parse(row.state);
+  delete old.cabin;
+  old.rows = 60;
+  s.db.prepare('UPDATE flights SET state = ? WHERE id = ?').run(JSON.stringify(old), f.id);
+  const again = await anna.current();
+  assert.equal(again.cabin.config, '3-3');
+  assert.equal(again.rows, 60);
 });

@@ -104,6 +104,8 @@ export const it = {
     allowCamera: 'Consenti la fotocamera',
     useSample: 'Usa una carta di esempio',
     sampleNote: 'Esempio: Marta Rossi, XY 2381 Roma → Barcellona, posto 14C',
+    useSampleWide: 'Esempio su un aereo grande',
+    sampleWideNote: 'XY 1500 Roma → New York, due corridoi (3-3-3), posto 24E',
     errors: {
       too_short: 'Codice troppo corto: non sembra una carta d’imbarco.',
       bad_format: 'Formato non riconosciuto: questo codice non è di una carta d’imbarco.',
@@ -121,6 +123,8 @@ export const it = {
     booking: 'Prenotazione',
     seat: 'Posto',
     seatChip: '{type} · fila {row}',
+    cabin: 'Cabina {config}, come {examples}',
+    cabinGuessed: 'Cabina {config}, dedotta dai posti sulle carte d’imbarco',
     users: {
       one: 'passeggero di questo volo usa già l’app.',
       other: 'passeggeri di questo volo usano già l’app.',
@@ -151,7 +155,7 @@ export const it = {
     resultSeat: 'Posto {seat} · {type}',
     privacy: 'Per privacy vedi solo nome e iniziale, e solo di chi è iscritto a questo volo.',
     seatLabel: 'Posto di chi viaggia con te',
-    seatInvalid: 'Scrivi un posto valido, es. 31B (file 1–{rows}).',
+    seatInvalid: 'Questo posto non c’è su questo aereo ({config}, file 1–{rows}).',
     ownSeat: 'È il tuo posto.',
     notOnApp: 'Se chi viaggia con te non usa l’app, il suo posto resta fisso: spostiamo te e, con il loro consenso, i vicini iscritti.',
     findSwap: 'Cerca uno scambio',
@@ -179,7 +183,7 @@ export const it = {
     searchingBody: 'Ricalcoliamo ogni volta che un passeggero si iscrive. Iscritti ora: {count}.',
     confirmStep: 'Conferma di chi si sposta',
     reasons: {
-      need_aisle: 'Il gruppo è troppo grande per 3 posti: attiva «il corridoio conta come accanto».',
+      need_aisle: 'Il gruppo non entra tra due corridoi: attiva «il corridoio conta come accanto».',
       too_big: 'Il gruppo non entra in una sola fila.',
       no_block: 'Nessun blocco fattibile: i posti vicini sono di passeggeri non iscritti, non disponibili o già impegnati in altre proposte.',
     },

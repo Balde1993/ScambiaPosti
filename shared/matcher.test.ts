@@ -18,15 +18,17 @@ function brief() {
 }
 
 test('seat helpers', () => {
+  const st = newFlight(32);
   assert.equal(normSeat(' 014c '), '14C');
-  assert.equal(normSeat('14G'), null);
-  assert.equal(typeOf('3A'), 'finestrino');
-  assert.equal(typeOf('3C'), 'corridoio');
-  assert.equal(typeOf('3E'), 'centrale');
-  assert.equal(contiguous(['5B', '5C'], false), true);
-  assert.equal(contiguous(['5C', '5D'], false), false, 'aisle splits C and D');
-  assert.equal(contiguous(['5C', '5D'], true), true);
-  assert.equal(contiguous(['5B', '6B'], false), false);
+  assert.equal(normSeat('14I'), null, 'no aircraft uses the letter I');
+  assert.equal(typeOf(st, '3A'), 'finestrino');
+  assert.equal(typeOf(st, '3C'), 'corridoio');
+  assert.equal(typeOf(st, '3E'), 'centrale');
+  assert.equal(contiguous(st, ['5B', '5C']), true);
+  assert.equal(contiguous(st, ['5C', '5D']), false, 'aisle splits C and D');
+  assert.equal(contiguous({ ...st, opts: { ...st.opts, aisle: true } }, ['5C', '5D']), true);
+  assert.equal(contiguous(st, ['5B', '6B']), false);
+  assert.equal(addPax(st, { name: 'X', seat: '14G' }), 'bad_seat', 'no G on a 3-3 cabin');
 });
 
 test('brief example: B is asked to move to 14B, A moves next to A2', () => {

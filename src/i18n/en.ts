@@ -102,6 +102,8 @@ export const en: Messages = {
     allowCamera: 'Allow camera',
     useSample: 'Use a sample pass',
     sampleNote: 'Sample: Marta Rossi, XY 2381 Rome → Barcelona, seat 14C',
+    useSampleWide: 'Sample on a large aircraft',
+    sampleWideNote: 'XY 1500 Rome → New York, two aisles (3-3-3), seat 24E',
     errors: {
       too_short: 'Code too short: it doesn’t look like a boarding pass.',
       bad_format: 'Unknown format: this code is not from a boarding pass.',
@@ -119,6 +121,8 @@ export const en: Messages = {
     booking: 'Booking',
     seat: 'Seat',
     seatChip: '{type} · row {row}',
+    cabin: '{config} cabin, like {examples}',
+    cabinGuessed: '{config} cabin, deduced from the seats on boarding passes',
     users: {
       one: 'passenger on this flight already uses the app.',
       other: 'passengers on this flight already use the app.',
@@ -149,7 +153,7 @@ export const en: Messages = {
     resultSeat: 'Seat {seat} · {type}',
     privacy: 'For privacy you only see first name and initial, and only of people on this flight.',
     seatLabel: 'Seat of the person travelling with you',
-    seatInvalid: 'Enter a valid seat, e.g. 31B (rows 1–{rows}).',
+    seatInvalid: 'That seat doesn’t exist on this aircraft ({config}, rows 1–{rows}).',
     ownSeat: 'That’s your seat.',
     notOnApp: 'If your companion doesn’t use the app, their seat stays fixed: we move you and, with their consent, the neighbours on the app.',
     findSwap: 'Find a swap',
@@ -177,7 +181,7 @@ export const en: Messages = {
     searchingBody: 'We check again every time a passenger joins. On the app now: {count}.',
     confirmStep: 'Confirmation from the people moving',
     reasons: {
-      need_aisle: 'The group is too big for 3 seats: turn on “the aisle counts as next to”.',
+      need_aisle: 'The group doesn’t fit between two aisles: turn on “the aisle counts as next to”.',
       too_big: 'The group doesn’t fit in one row.',
       no_block: 'No block available: the nearby seats belong to passengers not on the app, not available, or already in other swaps.',
     },

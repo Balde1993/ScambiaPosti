@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { router, useFocusEffect } from 'expo-router';
 import { errorText, useI18n } from '@/i18n';
-import { parseBoardingPass, SAMPLE_PASS, type ParseError } from '@shared/bcbp';
+import { parseBoardingPass, SAMPLE_PASS, SAMPLE_PASS_WIDE, type ParseError } from '@shared/bcbp';
 import type { JoinError } from '@shared/matcher';
 import { ApiError } from '@/api/client';
 import { useApp } from '@/state/AppState';
@@ -93,6 +93,8 @@ export default function Scan() {
       <View style={{ marginTop: 'auto', gap: 8 }}>
         <Button label={t('scan.useSample')} variant="outline" style={{ borderColor: 'rgba(255,255,255,0.35)' }} busy={busy} onPress={() => accept(SAMPLE_PASS)} />
         <Text style={{ color: '#b8c4d6', fontSize: 13, textAlign: 'center' }}>{t('scan.sampleNote')}</Text>
+        <Button label={t('scan.useSampleWide')} variant="outline" style={{ borderColor: 'rgba(255,255,255,0.35)' }} disabled={busy} onPress={() => accept(SAMPLE_PASS_WIDE)} />
+        <Text style={{ color: '#b8c4d6', fontSize: 13, textAlign: 'center' }}>{t('scan.sampleWideNote')}</Text>
       </View>
     </Screen>
   );

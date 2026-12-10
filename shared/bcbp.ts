@@ -89,3 +89,6 @@ export function parseBoardingPass(raw: string, today: Date = new Date()): ParseR
 
 /** A realistic sample pass for the prototype: ROSSI/MARTA, FCO→BCN on XY 2381, 18 December, seat 14C. */
 export const SAMPLE_PASS = 'M1ROSSI/MARTA         EXY7K2Q FCOBCNXY 2381 352Y014C0042 100';
+
+/** Second sample, on a wide-body (3-3-3): ROSSI/MARTA, FCO→JFK on XY 1500, 18 December, seat 24E. */
+export const SAMPLE_PASS_WIDE = 'M1ROSSI/MARTA         EXY7K2Q FCOJFKXY 1500 352Y024E0042 100';

@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import type { Move, Pref, Proposal, Waiting } from '@shared/matcher';
+import type { Cabin } from '@shared/cabin';
 
 /** Mirrors the server's User (server/src/app.ts). */
 export interface User {
@@ -32,6 +33,8 @@ export interface FlightView {
   from: string;
   to: string;
   rows: number;
+  /** Seats, aisles and zones of the aircraft. `guessed` when deduced from boarding passes. */
+  cabin: Cabin;
   /** Demonstration flight: other passengers are bots whose answers I give from the app. */
   demo: boolean;
   me: { id: number; name: string; seat: string; pref: Pref; willing: boolean };

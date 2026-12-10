@@ -1,12 +1,13 @@
 import type { Context, Hono } from 'hono';
 import {
-  addPax, byId, groups, newFlight, normSeat, proposalFor, removePax, respond, runMatcher, satisfied, setWilling,
+  addPax, byId, groups, newFlight, normSeat, proposalFor, removePax, respond, runMatcher, satisfied, setCabin, setWilling, upgradeState,
   type FlightState, type Pref, type Proposal, type Waiting,
 } from '../../shared/matcher.ts';
 import { parseBoardingPass } from '../../shared/bcbp.ts';
+import { cabinRows, guessCabin, seatExists, type Cabin } from '../../shared/cabin.ts';
 import type { AppEnv } from './app.ts';
 import type { DB } from './db.ts';
-import { createDemoFlight, isDemoFlight } from './demo.ts';
+import { createDemoFlight, demoFlightFor } from './demo.ts';
 
 /**
  * Flights live on the server: every passenger of a flight sees the same state, and the matcher
@@ -15,8 +16,6 @@ import { createDemoFlight, isDemoFlight } from './demo.ts';
  * so two requests can never interleave on the same flight.
  */
 
-/** Real flights: the aircraft size isn't on the boarding pass, so allow rows up to 60. */
-export const REAL_FLIGHT_ROWS = 60;
 
 /** What the app receives: the flight as seen by one passenger. */
 export interface FlightView {
@@ -27,7 +26,10 @@ export interface FlightView {
   date: string;
   from: string;
   to: string;
+  /** Highest row number of the cabin. */
   rows: number;
+  /** Cabin layout: seats, aisles, zones. `guessed` when deduced from boarding passes. */
+  cabin: Cabin;
   /** Demonstration flight: other passengers are bots whose answers the app may simulate. */
   demo: boolean;
   me: { id: number; name: string; seat: string; pref: Pref; willing: boolean };
@@ -65,6 +67,9 @@ function tx<T>(db: DB, fn: () => T): T {
   }
 }
 
+/** Flight state as saved, upgraded if it was saved by an older version. */
+const loadState = (row: FlightRow) => upgradeState(JSON.parse(row.state) as FlightState);
+
 const loadRow = (db: DB, id: string) => db.prepare('SELECT * FROM flights WHERE id = ?').get(id) as FlightRow | undefined;
 const save = (db: DB, id: string, st: FlightState, t: number) =>
   db.prepare('UPDATE flights SET state = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(st), t, id);
@@ -88,7 +93,8 @@ function view(db: DB, row: FlightRow, st: FlightState, paxId: number): FlightVie
     date: row.date,
     from: row.origin,
     to: row.destination,
-    rows: st.rows,
+    rows: cabinRows(st.cabin),
+    cabin: st.cabin,
     demo: row.demo === 1,
     me: { id: me.id, name: me.name, seat: me.seat, pref: me.pref, willing: me.willing },
     pax: st.pax.map((p) => ({ id: p.id, name: p.name, seat: p.seat, bot: !mem.has(p.id) })),
@@ -105,7 +111,7 @@ export function syncUserSettings(db: DB, userId: string, s: { willing?: boolean;
     tx(db, () => {
       const row = loadRow(db, r.flight_id);
       if (!row) return;
-      const st = JSON.parse(row.state) as FlightState;
+      const st = loadState(row);
       const p = byId(st, Number(r.pax_id));
       if (!p) return;
       if (s.sameTypeOnly !== undefined) p.strict = s.sameTypeOnly;
@@ -123,7 +129,7 @@ export function leaveAllFlights(db: DB, userId: string, t: number) {
     tx(db, () => {
       const row = loadRow(db, r.flight_id);
       if (row) {
-        const st = JSON.parse(row.state) as FlightState;
+        const st = loadState(row);
         removePax(st, Number(r.pax_id));
         save(db, row.id, st, t);
       }
@@ -154,7 +160,7 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
       const row = loadRow(db, flightId);
       const paxId = row ? myPaxId(db, flightId, userId) : undefined;
       if (!row || paxId === undefined) return err(c, 404, 'not_on_flight');
-      const st = JSON.parse(row.state) as FlightState;
+      const st = loadState(row);
       const stop = fn(st, Number(paxId), row);
       if (stop) return stop;
       save(db, row.id, st, now());
@@ -168,7 +174,7 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
       .get(c.get('user').id) as { flight_id: string; pax_id: number } | undefined;
     const row = m ? loadRow(db, m.flight_id) : undefined;
     if (!m || !row) return c.json({ flight: null });
-    const st = JSON.parse(row.state) as FlightState;
+    const st = loadState(row);
     if (!byId(st, Number(m.pax_id))) return c.json({ flight: null });
     return c.json({ flight: view(db, row, st, Number(m.pax_id)) });
   });
@@ -188,23 +194,32 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
     const number = pass.flightNumber.replace(/^0+/, '') || '0';
     const date = isoDate(pass.date);
     const flightId = `${pass.carrier}${number}-${date}`;
-    const demo = isDemoFlight(pass.carrier, number);
+    const demo = demoFlightFor(pass.carrier, number);
 
     return tx(db, () => {
       let row = loadRow(db, flightId);
       if (!row) {
-        const st = demo ? createDemoFlight() : newFlight(REAL_FLIGHT_ROWS);
+        // The aircraft is not on the boarding pass: start from the layout that fits this seat.
+        const guessed = guessCabin([pass.seat]);
+        if (!demo && !guessed) return err(c, 409, 'join_failed', { reason: 'bad_seat' });
+        const st = demo ? createDemoFlight(demo) : newFlight(guessed!);
         db.prepare(`INSERT INTO flights (id, carrier, number, date, origin, destination, demo, state, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .run(flightId, pass.carrier, number, date, pass.from, pass.to, demo ? 1 : 0, JSON.stringify(st), t, t);
         row = loadRow(db, flightId)!;
       }
-      const st = JSON.parse(row.state) as FlightState;
+      const st = loadState(row);
       // Already on this flight (e.g. scanned again): just return it.
       const existing = myPaxId(db, flightId, user.id);
       if (existing !== undefined && byId(st, Number(existing))) {
         db.prepare('UPDATE flight_members SET joined_at = ? WHERE flight_id = ? AND user_id = ?').run(t, flightId, user.id);
         return c.json({ flight: view(db, row, st, Number(existing)) });
+      }
+      // A seat the guessed layout doesn't have (e.g. 40J on a "3-3"): the aircraft is bigger than guessed.
+      if (st.cabin.guessed && !seatExists(st.cabin, pass.seat)) {
+        const seen = st.pax.flatMap((p) => (p.pref?.kind === 'seat' ? [p.seat, p.pref.seat] : [p.seat]));
+        const bigger = guessCabin([...seen, pass.seat]);
+        if (bigger) setCabin(st, bigger);
       }
       const reason = addPax(st, { name: pass.displayName, seat: pass.seat, willing: user.settings.willing, strict: user.settings.sameTypeOnly });
       if (reason) return err(c, 409, 'join_failed', { reason });
@@ -228,7 +243,7 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
         pref = { kind: 'pax', id: b.paxId };
       } else if (typeof b.seat === 'string') {
         const seat = normSeat(b.seat);
-        if (!seat || parseInt(seat, 10) > st.rows) return err(c, 400, 'invalid_companion', { reason: 'bad_seat' });
+        if (!seat || !seatExists(st.cabin, seat)) return err(c, 400, 'invalid_companion', { reason: 'bad_seat' });
         if (seat === me.seat) return err(c, 400, 'invalid_companion', { reason: 'own_seat' });
         const there = st.pax.find((p) => p.seat === seat);
         pref = there ? { kind: 'pax', id: there.id } : { kind: 'seat', seat };
@@ -279,7 +294,7 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
       const row = loadRow(db, flightId);
       const paxId = row ? myPaxId(db, flightId, userId) : undefined;
       if (!row || paxId === undefined) return err(c, 404, 'not_on_flight');
-      const st = JSON.parse(row.state) as FlightState;
+      const st = loadState(row);
       removePax(st, Number(paxId));
       save(db, row.id, st, now());
       db.prepare('DELETE FROM flight_members WHERE flight_id = ? AND user_id = ?').run(flightId, userId);

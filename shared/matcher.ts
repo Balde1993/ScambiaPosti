@@ -1,11 +1,16 @@
 /**
  * Seat-swap matcher. Pure logic, no React Native imports, so it runs under `node --test`.
  * Errors are returned as codes for the app to translate; the event log stays in Italian (debug only).
- * Ported from the browser simulator: same rules, same costs.
+ * Ported from the browser simulator: same rules, same costs. Seats, aisles and seat types come
+ * from the flight's cabin layout (./cabin.ts).
  */
+import {
+  cabinOf, cabinRows, contiguous as cabinContiguous, largestBlock, normSeat, rowOf, seatBlocks, seatExists, seatType,
+  type Cabin, type SeatType,
+} from './cabin.ts';
 
-export const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
-export type SeatType = 'finestrino' | 'centrale' | 'corridoio';
+export { normSeat, rowOf } from './cabin.ts';
+export type { Cabin, SeatType } from './cabin.ts';
 
 export type Pref = { kind: 'pax'; id: number } | { kind: 'seat'; seat: string } | null;
 
@@ -58,7 +63,7 @@ export interface Waiting {
 }
 
 export interface Options {
-  /** Seats C and D (across the aisle) count as "next to". */
+  /** Seats across an aisle (e.g. C and D) count as "next to". */
   aisle: boolean;
   /** Never move someone who gives up a window or aisle seat into a middle seat. */
   strict: boolean;
@@ -73,7 +78,7 @@ export interface LogEntry {
 }
 
 export interface FlightState {
-  rows: number;
+  cabin: Cabin;
   nextId: number;
   nextProp: number;
   ev: number;
@@ -92,21 +97,15 @@ interface Plan {
   block: string[];
 }
 
-export const normSeat = (s: string | null | undefined): string | null => {
-  const m = /^\s*0*(\d{1,2})\s*([a-fA-F])\s*$/.exec(s ?? '');
-  return m ? Number(m[1]) + m[2].toUpperCase() : null;
-};
-export const rowOf = (s: string): number => parseInt(s, 10);
-export const colOf = (s: string): number => LETTERS.indexOf(s.slice(-1) as (typeof LETTERS)[number]);
-export const typeOf = (s: string): SeatType => {
-  const c = colOf(s);
-  return c === 0 || c === 5 ? 'finestrino' : c === 2 || c === 3 ? 'corridoio' : 'centrale';
-};
+/** Window, middle or aisle on this flight's cabin. */
+export const typeOf = (st: { cabin: Cabin }, s: string): SeatType => seatType(st.cabin, s);
 const rank = (t: SeatType) => (t === 'centrale' ? 0 : 1);
 
-export function newFlight(rows = 32, opts: Partial<Options> = {}): FlightState {
+/** A flight on a given cabin; a number means the generic 3-3 cabin with that many rows. */
+export function newFlight(cabin: Cabin | number = 32, opts: Partial<Options> = {}): FlightState {
   return {
-    rows, nextId: 1, nextProp: 1, ev: 0, pax: [], props: [], log: [], waiting: {}, seen: [],
+    cabin: typeof cabin === 'number' ? cabinOf('narrow-33', cabin) : cabin,
+    nextId: 1, nextProp: 1, ev: 0, pax: [], props: [], log: [], waiting: {}, seen: [],
     opts: { aisle: false, strict: false, maxMoved: 2, ...opts },
   };
 }
@@ -175,27 +174,10 @@ export function groups(st: FlightState): Group[] {
   return out.sort((a, b) => a.t - b.t);
 }
 
-export function contiguous(seats: string[], aisle: boolean): boolean {
-  const r = rowOf(seats[0]);
-  if (!seats.every((s) => rowOf(s) === r)) return false;
-  const c = seats.map(colOf).sort((a, b) => a - b);
-  for (let i = 1; i < c.length; i++) {
-    if (c[i] !== c[i - 1] + 1) return false;
-    if (!aisle && c[i - 1] === 2) return false;
-  }
-  return true;
-}
+/** Seats side by side in one row on this flight's cabin. */
+export const contiguous = (st: { cabin: Cabin; opts: Options }, seats: string[]) => cabinContiguous(st.cabin, seats, st.opts.aisle);
 export const seatsOf = (st: FlightState, g: Group) => g.members.map((id) => mustGet(st, id).seat).concat(g.anchors);
-export const satisfied = (st: FlightState, g: Group) => contiguous(seatsOf(st, g), st.opts.aisle);
-
-function blocks(st: FlightState, k: number): string[][] {
-  const segs = st.opts.aisle ? [[0, 1, 2, 3, 4, 5]] : [[0, 1, 2], [3, 4, 5]];
-  const out: string[][] = [];
-  for (let r = 1; r <= st.rows; r++)
-    for (const sg of segs)
-      for (let i = 0; i + k <= sg.length; i++) out.push(sg.slice(i, i + k).map((c) => r + LETTERS[c]));
-  return out;
-}
+export const satisfied = (st: FlightState, g: Group) => contiguous(st, seatsOf(st, g));
 
 export function locks(st: FlightState) {
   const seats = new Set<string>();
@@ -206,8 +188,8 @@ export function locks(st: FlightState) {
 
 /** Cost for whoever gives up a seat; null means not allowed (strict downgrade, flight-wide or personal). */
 function penalty(st: FlightState, from: string, to: string, personalStrict = false): number | null {
-  const a = typeOf(from);
-  const b = typeOf(to);
+  const a = typeOf(st, from);
+  const b = typeOf(st, to);
   let p = Math.abs(rowOf(from) - rowOf(to)) * 0.1;
   if (rank(b) < rank(a)) {
     if (st.opts.strict || personalStrict) return null;
@@ -228,12 +210,11 @@ export function planFor(
   inG: Set<number>,
 ): Plan | { fail: FailReason } {
   const k = g.members.length + g.anchors.length;
-  const max = st.opts.aisle ? 6 : 3;
-  if (k > max)
-    return { fail: st.opts.aisle ? 'too_big' : 'need_aisle' };
+  if (k > largestBlock(st.cabin, true)) return { fail: 'too_big' };
+  if (k > largestBlock(st.cabin, st.opts.aisle)) return { fail: 'need_aisle' };
   const o = occ(st);
   let best: Plan | null = null;
-  for (const b of blocks(st, k)) {
+  for (const b of seatBlocks(st.cabin, k, st.opts.aisle)) {
     if (!g.anchors.every((a) => b.includes(a))) continue;
     const inB = new Set(b);
     const movers = g.members.filter((id) => !inB.has(mustGet(st, id).seat));
@@ -331,14 +312,14 @@ export function addPax(st: FlightState, d: NewPassenger, quiet = false): JoinErr
   const name = (d.name || '').trim();
   const seat = normSeat(d.seat);
   if (!name) return 'no_name';
-  if (!seat || rowOf(seat) < 1 || rowOf(seat) > st.rows) return 'bad_seat';
+  if (!seat || !seatExists(st.cabin, seat)) return 'bad_seat';
   const taken = occ(st).get(seat);
   if (taken) return 'seat_taken';
   let pref: Pref = null;
   if (d.pref && d.pref.kind === 'pax' && byId(st, d.pref.id)) pref = { kind: 'pax', id: d.pref.id };
   if (d.pref && d.pref.kind === 'seat') {
     const s = normSeat(d.pref.seat);
-    if (!s || rowOf(s) < 1 || rowOf(s) > st.rows) return 'bad_pref';
+    if (!s || !seatExists(st.cabin, s)) return 'bad_pref';
     if (s === seat) return 'pref_is_own';
     pref = { kind: 'seat', seat: s };
   }
@@ -407,6 +388,31 @@ export function setOpt<K extends keyof Options>(st: FlightState, k: K, v: Option
   st.seen = st.seen.filter((s) => !s.startsWith('w:'));
   log(st, 'join', 'Regole cambiate: ricalcolo');
   runMatcher(st);
+}
+
+/**
+ * Changes the cabin layout (aircraft identified, or a guessed layout grown to fit a new pass).
+ * Passengers keep their seats; proposals are recomputed. Returns false, changing nothing, if a
+ * registered seat or a seat preference does not exist on the new layout.
+ */
+export function setCabin(st: FlightState, cabin: Cabin): boolean {
+  const seats = st.pax.flatMap((p) => (p.pref?.kind === 'seat' ? [p.seat, p.pref.seat] : [p.seat]));
+  if (!seats.every((s) => seatExists(cabin, s))) return false;
+  st.cabin = cabin;
+  st.props = [];
+  st.seen = st.seen.filter((s) => !s.startsWith('w:'));
+  log(st, 'join', `Pianta della cabina: ${cabin.config} (${cabinRows(cabin)} file). Ricalcolo…`);
+  runMatcher(st);
+  return true;
+}
+
+/** Flights saved before cabin layouts existed had only a row count and the 3-3 layout. */
+export function upgradeState(st: FlightState & { rows?: number }): FlightState {
+  if (!st.cabin) {
+    st.cabin = cabinOf('narrow-33', st.rows ?? 32);
+    delete st.rows;
+  }
+  return st;
 }
 
 /** Proposal that involves a given passenger, if any. */
