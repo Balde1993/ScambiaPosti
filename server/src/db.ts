@@ -1,0 +1,54 @@
+import { DatabaseSync } from 'node:sqlite';
+
+export type DB = DatabaseSync;
+
+/** Opens (or creates) the database and applies the schema. Use ':memory:' in tests. */
+export function openDb(path: string): DB {
+  const db = new DatabaseSync(path);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS users (
+      id                 TEXT PRIMARY KEY,
+      email              TEXT NOT NULL UNIQUE,
+      display_name       TEXT,
+      seat_pref          TEXT NOT NULL DEFAULT 'indifferente',
+      willing            INTEGER NOT NULL DEFAULT 1,
+      same_type_only     INTEGER NOT NULL DEFAULT 1,
+      show_initials_only INTEGER NOT NULL DEFAULT 0,
+      notify_proposals   INTEGER NOT NULL DEFAULT 1,
+      notify_gate        INTEGER NOT NULL DEFAULT 1,
+      quiet_nights       INTEGER NOT NULL DEFAULT 0,
+      wipe_after_flight  INTEGER NOT NULL DEFAULT 1,
+      created_at         INTEGER NOT NULL
+    );
+
+    -- One pending code per email. Only a keyed hash of the code is stored.
+    CREATE TABLE IF NOT EXISTS login_codes (
+      email      TEXT PRIMARY KEY,
+      code_hash  TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      attempts   INTEGER NOT NULL DEFAULT 0,
+      sent_at    INTEGER NOT NULL
+    );
+
+    -- Opaque bearer tokens; only their SHA-256 is stored, so a leaked database cannot be replayed.
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash   TEXT PRIMARY KEY,
+      user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at   INTEGER NOT NULL,
+      expires_at   INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+
+    -- Rate limiting of code emails, by email and by IP.
+    CREATE TABLE IF NOT EXISTS send_log (
+      key TEXT NOT NULL,
+      at  INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS send_log_key ON send_log(key, at);
+  `);
+  return db;
+}

@@ -1,7 +1,8 @@
 {
   "expo": {
-    "name": "scambiaposti",
+    "name": "Scambiaposti",
     "slug": "scambiaposti",
+    "scheme": "scambiaposti",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -20,6 +21,24 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scambiaposti usa la fotocamera per leggere il codice della tua carta d'imbarco.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#1747c9"
+        }
+      ],
+      "expo-secure-store"
+    ]
   }
 }

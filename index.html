@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulatore scambio posti</title>
+<meta name="claude:search" content="Prototipo interattivo di un algoritmo che riorganizza i posti di un volo tramite scambi volontari, così chi viaggia insieme siede vicino. Si registrano passeggeri su una mappa della cabina, si indica accanto a chi vogliono stare e si accettano o rifiutano le proposte di scambio. Simile a un selettore di posti di una compagnia aerea con frecce che mostrano gli spostamenti.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday product tool, clear and confident
+   IDEA a cabin seat map from a check-in screen, with the crew's swap arrows drawn on it
+   PICTURE the full fuselage on a sky-blue band, seats coloured by travel group, coral arrows for pending swaps
+   COLOUR white ground, cabin blue band, coral accent for moves, one hue per group
+   TYPE Barlow Condensed (airport signage) + Barlow
+   LAYOUT title + counters, map band full width, then form / proposals / log in three columns; phone stacks and turns the plane vertical */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1220);--ink:light-dark(#0f1b2d,#e6edf7);--mute:light-dark(#526174,#9fb0c6);--line:light-dark(#dbe2ec,#25324a);--sky:light-dark(#1747c9,#0d2766);--fus:light-dark(#ffffff,#121c30);--seat:light-dark(#edf1f7,#1b2740);--solo:light-dark(#c7d4ea,#2c3d5f);--acc:light-dark(#f2452a,#ff6a4d);--panel:light-dark(#f4f6fa,#111a2c);--ok:light-dark(#0b8a5c,#34c48f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;letter-spacing:-.01em;margin:0}
+h1{font-size:clamp(34px,5vw,50px);text-wrap:balance}
+h2{font-size:26px;margin-bottom:12px}
+h3{font-size:20px}
+.band{padding-block:clamp(22px,3vw,40px);padding-inline:max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.head{display:flex;flex-wrap:wrap;gap:20px 40px;align-items:end;justify-content:space-between}
+.lede{margin:8px 0 0;color:var(--mute);max-width:60ch}
+.kpis{display:flex;gap:28px;flex-wrap:wrap}
+.kpi b{display:block;font:700 40px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.kpi span{font-size:14px;color:var(--mute)}
+.bar{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;margin-top:22px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+button{font:600 15px Barlow,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.opts{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:15px}
+.chk{display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--sky)}
+select,input[type=text]{font:16px Barlow,sans-serif;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);width:100%}
+.opts select{width:auto}
+.sky{background:var(--sky);color:#fff}
+.scroll{overflow-x:auto}
+.plane{position:relative;margin:0 auto;width:max-content;background:var(--fus);color:var(--ink);padding:26px 44px 26px 96px;border-radius:200px 46px 46px 200px/110px 46px 46px 110px;box-shadow:0 18px 0 -8px rgba(0,0,0,.18)}
+.cabin{display:grid;grid-template-columns:22px repeat(32,32px);grid-template-rows:repeat(7,32px);gap:4px}
+.cell{grid-column:calc(var(--r) + 1);grid-row:calc(var(--c) + 1);display:grid;place-items:center;font:600 13px "Barlow Condensed",sans-serif;color:var(--mute)}
+.seat{min-height:0;padding:0;border-radius:8px 8px 6px 6px;border:2px solid transparent;background:var(--seat);color:var(--ink);font:700 13px "Barlow Condensed",sans-serif;cursor:pointer;width:100%;height:100%}
+.seat:hover{border-color:var(--mute)}
+.seat.reg{background:var(--solo)}
+.seat.off{opacity:.55;background:repeating-linear-gradient(135deg,var(--solo) 0 4px,var(--seat) 4px 8px)}
+.seat.grp{background:color-mix(in srgb,var(--gc) 20%,var(--fus));border-color:var(--gc);color:var(--gc)}
+.seat.sat{background:var(--gc);color:#fff}
+.seat.anc{background:var(--fus);border:2px dashed var(--gc);color:var(--gc)}
+.seat.lock{box-shadow:0 0 0 3px var(--fus),0 0 0 5px var(--acc)}
+.seat.sel{outline:3px solid var(--ink);outline-offset:2px}
+#arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.legend{display:flex;flex-wrap:wrap;gap:8px 22px;margin:20px auto 0;max-width:1240px;font-size:14px}
+.legend i{display:inline-block;width:18px;height:18px;border-radius:5px;vertical-align:-4px;margin-right:7px;border:2px solid transparent}
+.insp{max-width:1240px;margin:14px auto 0;min-height:44px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;font-size:15px}
+.insp button{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
+.cols{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.2fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);max-width:1240px;margin:0 auto}
+.panel{background:var(--panel);border-radius:16px;padding:20px}
+form{display:grid;gap:6px}
+label.f{font-weight:600;font-size:15px;margin-top:8px}
+.hint{font-size:14px;color:var(--mute);margin:0}
+.err{color:var(--acc);font-weight:600;min-height:1.5em;margin:6px 0 0;font-size:15px}
+.primary{background:var(--sky);color:#fff;border-color:var(--sky);margin-top:6px}
+.card{border:1px solid var(--line);border-left:6px solid var(--gc);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.card .meta{font-size:14px;color:var(--mute);margin:2px 0 10px}
+.mv{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 0;border-top:1px solid var(--line)}
+.mv .who{flex:1 1 180px}
+.mv .who b{white-space:nowrap}
+.mv .sub{display:block;font-size:14px;color:var(--mute)}
+.mv .acts{display:flex;gap:6px}
+.yes{color:var(--ok);font-weight:600;white-space:nowrap}
+.btn-ok{border-color:var(--ok);color:var(--ok)}
+.btn-no{border-color:var(--acc);color:var(--acc)}
+.empty{color:var(--mute);font-size:15px;margin:0 0 16px}
+.wait{border:1px dashed var(--line);border-left:6px solid var(--gc);border-radius:12px;padding:12px 16px;margin-bottom:12px;font-size:15px}
+.wait p{margin:4px 0 0}
+ol.log{list-style:none;margin:0;padding:0;max-height:560px;overflow:auto;font-size:14.5px}
+ol.log li{padding:8px 0 8px 14px;border-top:1px solid var(--line);position:relative}
+ol.log li::before{content:"";position:absolute;left:0;top:15px;width:7px;height:7px;border-radius:50%;background:var(--mute)}
+ol.log li.prop::before{background:var(--acc)}ol.log li.done::before,ol.log li.ok::before{background:var(--ok)}ol.log li.no::before{background:var(--ink)}
+.how{background:var(--panel)}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:20px 32px;max-width:1240px;margin:16px auto 0}
+.steps p{margin:6px 0 0;color:var(--mute);font-size:15.5px}
+.note{font-size:14px;color:var(--mute);margin:20px auto 0;max-width:1240px}
+@media(max-width:980px){.cols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.cols>section:last-child{grid-column:1/-1}}
+@media(max-width:600px){
+.cols{grid-template-columns:minmax(0,1fr)}
+.plane{width:100%;padding:90px 14px 26px;border-radius:50% 50% 30px 30px/90px 90px 30px 30px}
+.cabin{grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:20px repeat(32,38px)}
+.cell{grid-column:calc(var(--c) + 1);grid-row:calc(var(--r) + 1)}
+.kpi b{font-size:32px}
+}
+@media(prefers-reduced-motion:no-preference){#arrows path.mv-line{stroke-dasharray:6 5;animation:flow 1.2s linear infinite}@keyframes flow{to{stroke-dashoffset:-22}}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1>Simulatore scambio posti</h1>
+        <p class="lede">Ogni nuovo iscritto fa ripartire il calcolo. L’algoritmo cerca un blocco di posti vicini per ogni gruppo e chiede il consenso a chi dovrebbe cedere il proprio posto.</p>
+      </div>
+      <div class="kpis" id="kpis"></div>
+    </div>
+    <div class="bar">
+      <div class="seg" id="presets" role="group" aria-label="Scenari">
+        <button data-p="crowded">Volo affollato</button>
+        <button data-p="brief">Esempio del brief</button>
+        <button data-p="friend">Amico non iscritto</button>
+        <button data-p="empty">Volo vuoto</button>
+      </div>
+      <div class="opts">
+        <label class="chk"><input type="checkbox" id="o-aisle"> Il corridoio conta come «accanto»</label>
+        <label class="chk"><input type="checkbox" id="o-strict"> Mai peggiorare il posto di chi cede</label>
+        <label class="chk">Max persone da spostare <select id="o-max"><option>1</option><option selected>2</option><option>3</option></select></label>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section class="sky band" aria-label="Mappa della cabina">
+  <div class="scroll"><div class="plane" id="plane"><div class="cabin" id="cabin"></div><svg id="arrows" aria-hidden="true"></svg></div></div>
+  <div class="legend">
+    <span><i style="background:var(--seat)"></i>Non noto all’app</span>
+    <span><i style="background:#c7d4ea"></i>Iscritto, disponibile</span>
+    <span><i style="background:repeating-linear-gradient(135deg,#c7d4ea 0 4px,#edf1f7 4px 8px)"></i>Non disponibile</span>
+    <span><i style="background:#ffffff40;border-color:#fff"></i>Gruppo da riunire</span>
+    <span><i style="background:#fff"></i>Gruppo già vicino</span>
+    <span><i style="border:2px dashed #fff"></i>Amico non iscritto</span>
+    <span><i style="box-shadow:0 0 0 2px #ff6a4d"></i>In una proposta</span>
+  </div>
+  <div class="insp" id="insp" aria-live="polite"></div>
+</section>
+
+<main class="band">
+  <div class="cols">
+    <section class="panel">
+      <h2>Nuovo iscritto</h2>
+      <form id="f" novalidate>
+        <label class="f" for="fn">Nome</label>
+        <input type="text" id="fn" autocomplete="off" placeholder="Es. Marta R.">
+        <label class="f" for="fs">Posto sulla carta d’imbarco</label>
+        <input type="text" id="fs" autocomplete="off" placeholder="Es. 12C">
+        <p class="hint">Puoi anche toccare un posto sulla mappa.</p>
+        <label class="f" for="fk">Vuole stare accanto a</label>
+        <select id="fk"><option value="none">Nessuno, viaggia da solo</option><option value="pax">Un passeggero iscritto</option><option value="seat">Un posto (amico non iscritto)</option></select>
+        <select id="fp" hidden aria-label="Passeggero"></select>
+        <input type="text" id="fps" hidden autocomplete="off" placeholder="Posto dell’amico, es. 31C" aria-label="Posto dell’amico">
+        <label class="chk"><input type="checkbox" id="fw" checked> Disponibile a cedere il proprio posto</label>
+        <p class="err" id="ferr" role="alert"></p>
+        <button class="primary" type="submit">Registra sul volo</button>
+      </form>
+    </section>
+    <section>
+      <h2>Proposte di scambio</h2>
+      <div id="props"></div>
+      <h2 style="margin-top:22px">Gruppi in attesa</h2>
+      <div id="wait"></div>
+    </section>
+    <section>
+      <h2>Registro del matcher</h2>
+      <ol class="log" id="log"></ol>
+    </section>
+  </div>
+</main>
+
+<section class="band how">
+  <div class="wrap">
+    <h2>Come ragiona l’algoritmo</h2>
+    <div class="steps">
+      <div><h3>1. Forma i gruppi</h3><p>Le preferenze «accanto a» diventano legami: chi è collegato, anche indirettamente, forma un gruppo. Un posto indicato ma non registrato è un amico fisso, che non si può spostare.</p></div>
+      <div><h3>2. Prova ogni blocco</h3><p>Per ogni fila cerca blocchi di posti contigui grandi quanto il gruppo. Un blocco è valido se i posti mancanti sono di iscritti soli, disponibili e non già impegnati.</p></div>
+      <div><h3>3. Sceglie lo scambio più leggero</h3><p>Chi cede riceve il posto lasciato libero dal gruppo. Costo: 10 punti per persona spostata, più una penalità se da finestrino o corridoio finisce in centrale. Vince il costo minore.</p></div>
+      <div><h3>4. Chiede il consenso</h3><p>La proposta blocca i posti coinvolti e si applica solo quando tutti accettano. Con un rifiuto, la soluzione viene esclusa per quella persona e si ricalcola.</p></div>
+    </div>
+    <p class="note">Nomi e posti sono dati di esempio. Lo stato si salva solo in questo browser.</p>
+  </div>
+</section>
+
+<script>
+/* Seat-swap matcher: pure logic, no DOM. Works in the browser (window.SeatMatch) and in Node (module.exports). */
+(function (root) {
+  'use strict';
+  const L = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const norm = s => { const m = /^\s*(\d{1,2})\s*([a-fA-F])\s*$/.exec(s || ''); return m ? (+m[1]) + m[2].toUpperCase() : null; };
+  const rowOf = s => parseInt(s, 10);
+  const colOf = s => L.indexOf(s.slice(-1));
+  const typeOf = s => { const c = colOf(s); return c === 0 || c === 5 ? 'finestrino' : (c === 2 || c === 3 ? 'corridoio' : 'centrale'); };
+  const rank = t => (t === 'centrale' ? 0 : 1);
+
+  function newState(rows) {
+    return { rows: rows || 32, nextId: 1, nextProp: 1, ev: 0, pax: [], props: [], log: [], waiting: {}, seen: [], opts: { aisle: false, strict: false, maxMoved: 2 } };
+  }
+  function log(st, kind, text) { st.ev++; st.log.unshift({ n: st.ev, kind, text }); if (st.log.length > 120) st.log.pop(); }
+  const byId = (st, id) => st.pax.find(p => p.id === id);
+  function occ(st) { const m = new Map(); st.pax.forEach(p => m.set(p.seat, p)); return m; }
+  const names = (st, g) => g.members.map(id => byId(st, id).name).concat(g.anchors.map(s => 'amico in ' + s)).join(', ');
+
+  /* Groups = connected components of "wants to sit next to" links. A seat preference that points to an
+     unregistered seat becomes a fixed anchor (the friend is not on the app and cannot be moved). */
+  function groups(st) {
+    const parent = new Map();
+    const find = x => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
+    const uni = (a, b) => parent.set(find(a), find(b));
+    st.pax.forEach(p => parent.set(p.id, p.id));
+    const o = occ(st), anch = [];
+    st.pax.forEach(p => {
+      if (!p.pref) return;
+      if (p.pref.kind === 'pax') { if (byId(st, p.pref.id)) uni(p.id, p.pref.id); return; }
+      const q = o.get(p.pref.seat);
+      if (q && q.id !== p.id) uni(p.id, q.id); else if (!q) anch.push([p.id, p.pref.seat]);
+    });
+    const comp = new Map();
+    st.pax.forEach(p => {
+      const r = find(p.id);
+      if (!comp.has(r)) comp.set(r, { members: [], anchors: [], t: Infinity });
+      const g = comp.get(r); g.members.push(p.id); if (p.pref) g.t = Math.min(g.t, p.t);
+    });
+    anch.forEach(([id, s]) => { const g = comp.get(find(id)); if (!g.anchors.includes(s)) g.anchors.push(s); });
+    const out = [...comp.values()].filter(g => g.members.length + g.anchors.length >= 2);
+    out.forEach(g => { g.members.sort((a, b) => a - b); g.anchors.sort(); g.key = g.members.join(',') + '|' + g.anchors.join(','); });
+    return out.sort((a, b) => a.t - b.t);
+  }
+
+  function contiguous(seats, aisle) {
+    const r = rowOf(seats[0]);
+    if (!seats.every(s => rowOf(s) === r)) return false;
+    const c = seats.map(colOf).sort((a, b) => a - b);
+    for (let i = 1; i < c.length; i++) {
+      if (c[i] !== c[i - 1] + 1) return false;
+      if (!aisle && c[i - 1] === 2) return false;
+    }
+    return true;
+  }
+  const seatsOf = (st, g) => g.members.map(id => byId(st, id).seat).concat(g.anchors);
+  const satisfied = (st, g) => contiguous(seatsOf(st, g), st.opts.aisle);
+
+  function blocks(st, k) {
+    const segs = st.opts.aisle ? [[0, 1, 2, 3, 4, 5]] : [[0, 1, 2], [3, 4, 5]], out = [];
+    for (let r = 1; r <= st.rows; r++) for (const sg of segs) for (let i = 0; i + k <= sg.length; i++) out.push(sg.slice(i, i + k).map(c => r + L[c]));
+    return out;
+  }
+  function locks(st) {
+    const seats = new Set(), pax = new Set();
+    st.props.forEach(p => p.moves.forEach(m => { seats.add(m.from); seats.add(m.to); pax.add(m.id); }));
+    return { seats, pax };
+  }
+  /* Cost for whoever gives up a seat: never worse type (window/aisle -> middle) in strict mode. */
+  function penalty(st, from, to) {
+    const a = typeOf(from), b = typeOf(to);
+    let p = Math.abs(rowOf(from) - rowOf(to)) * 0.1;
+    if (rank(b) < rank(a)) { if (st.opts.strict) return null; p += 8; } else if (a !== b) p += 2;
+    return p;
+  }
+
+  /* Best set of moves that seats group g in one contiguous block.
+     relax=true: also allow unregistered seats (used only to suggest who to ask at the gate). */
+  function planFor(st, g, lk, relax, inG) {
+    const k = g.members.length + g.anchors.length, max = st.opts.aisle ? 6 : 3;
+    if (k > max) return { fail: `Gruppo di ${k}: ${st.opts.aisle ? 'non entra in una fila' : 'serve l’opzione «il corridoio conta come accanto»'}` };
+    const o = occ(st);
+    let best = null;
+    for (const b of blocks(st, k)) {
+      if (!g.anchors.every(a => b.includes(a))) continue;
+      const inB = new Set(b);
+      const movers = g.members.filter(id => !inB.has(byId(st, id).seat));
+      if (movers.some(id => lk.pax.has(id) || byId(st, id).declined.includes(g.key))) continue;
+      const targets = b.filter(s => !g.anchors.includes(s) && !(o.get(s) && g.members.includes(o.get(s).id)));
+      const disp = [], ask = [];
+      let ok = true;
+      for (const s of targets) {
+        if (lk.seats.has(s)) { ok = false; break; }
+        const q = o.get(s);
+        if (!q) { if (relax) { ask.push(s); continue; } ok = false; break; }
+        if (inG.has(q.id) || !q.willing || lk.pax.has(q.id) || q.declined.includes(g.key)) { ok = false; break; }
+        disp.push(q);
+      }
+      if (!ok || (!relax && disp.length > st.opts.maxMoved)) continue;
+      const freed = movers.map(id => byId(st, id).seat);
+      let bestA = null;
+      const rec = (i, used, acc, cost) => {
+        if (i === disp.length) { if (!bestA || cost < bestA.cost) bestA = { cost, acc: acc.slice() }; return; }
+        freed.forEach((f, j) => {
+          if (used & (1 << j)) return;
+          const p = penalty(st, disp[i].seat, f);
+          if (p === null) return;
+          acc.push([disp[i], f]); rec(i + 1, used | (1 << j), acc, cost + p); acc.pop();
+        });
+      };
+      rec(0, 0, [], 0);
+      if (!bestA) continue;
+      const moves = movers.map((id, i) => ({ id, from: byId(st, id).seat, to: targets[i], role: 'member' }));
+      bestA.acc.forEach(([q, f]) => moves.push({ id: q.id, from: q.seat, to: f, role: 'displaced' }));
+      const cost = (movers.length + disp.length + ask.length) * 10 + bestA.cost + movers.filter(id => !byId(st, id).pref).length * 3;
+      if (!best || cost < best.cost) best = { cost, moves, ask, block: b };
+    }
+    return best || { fail: 'Nessun blocco fattibile: i posti vicini sono di passeggeri non iscritti, non disponibili o già impegnati in altre proposte' };
+  }
+
+  function runMatcher(st) {
+    const gs = groups(st), keys = new Set(gs.map(g => g.key));
+    st.props.filter(pr => !keys.has(pr.key)).forEach(pr => log(st, 'no', `Proposta #${pr.id} annullata: il gruppo è cambiato, si ricalcola`));
+    st.props = st.props.filter(pr => keys.has(pr.key));
+    const lk = locks(st), inG = new Set(gs.flatMap(g => g.members));
+    st.waiting = {};
+    for (const g of gs) {
+      if (satisfied(st, g)) {
+        if (!st.seen.includes(g.key)) { st.seen.push(g.key); log(st, 'done', `${names(st, g)} sono già vicini in fila ${rowOf(seatsOf(st, g)[0])}: nessuno scambio necessario`); }
+        continue;
+      }
+      if (g.members.some(id => lk.pax.has(id))) continue;
+      const plan = planFor(st, g, lk, false, inG);
+      if (plan.moves) {
+        const pr = {
+          id: st.nextProp++, key: g.key, members: g.members.slice(), anchors: g.anchors.slice(), block: plan.block,
+          moves: plan.moves.map(m => Object.assign({}, m, { ok: m.role === 'member' && !!byId(st, m.id).pref }))
+        };
+        st.props.push(pr);
+        pr.moves.forEach(m => { lk.seats.add(m.from); lk.seats.add(m.to); lk.pax.add(m.id); });
+        log(st, 'prop', `Proposta #${pr.id} per ${names(st, g)}: ` + pr.moves.map(m => `${byId(st, m.id).name} ${m.from}→${m.to}`).join(', '));
+      } else {
+        const tip = planFor(st, g, lk, true, inG);
+        st.waiting[g.key] = { members: g.members, anchors: g.anchors, reason: plan.fail, ask: tip.moves ? tip.ask : [] };
+        if (!st.seen.includes('w:' + g.key)) { st.seen.push('w:' + g.key); log(st, 'wait', `${names(st, g)}: nessuno scambio possibile per ora, si riprova al prossimo iscritto`); }
+      }
+    }
+  }
+
+  function addPax(st, d, quiet) {
+    const name = (d.name || '').trim(), seat = norm(d.seat);
+    if (!name) return 'Scrivi un nome.';
+    if (!seat || rowOf(seat) < 1 || rowOf(seat) > st.rows) return `Posto non valido: usa fila 1–${st.rows} e lettera A–F, es. 12C.`;
+    if (occ(st).has(seat)) return `Il posto ${seat} è già registrato da ${occ(st).get(seat).name}.`;
+    let pref = null;
+    if (d.pref && d.pref.kind === 'pax' && byId(st, d.pref.id)) pref = { kind: 'pax', id: d.pref.id };
+    if (d.pref && d.pref.kind === 'seat') {
+      const s = norm(d.pref.seat);
+      if (!s || rowOf(s) < 1 || rowOf(s) > st.rows) return 'Il posto preferito non è valido.';
+      if (s === seat) return 'Il posto preferito è il tuo stesso posto.';
+      pref = { kind: 'seat', seat: s };
+    }
+    const p = { id: st.nextId++, name, seat, pref, willing: d.willing !== false, declined: [], t: st.ev + st.nextId };
+    st.pax.push(p);
+    if (quiet) return null;
+    const pt = !pref ? 'nessuna preferenza' : pref.kind === 'pax' ? 'vuole stare accanto a ' + byId(st, pref.id).name : 'vuole stare accanto al posto ' + pref.seat;
+    log(st, 'join', `${name} si registra in ${seat} (${pt}). Ricalcolo…`);
+    runMatcher(st);
+    return null;
+  }
+
+  function respond(st, propId, paxId, yes) {
+    const pr = st.props.find(x => x.id === propId); if (!pr) return;
+    const m = pr.moves.find(x => x.id === paxId); if (!m || m.ok) return;
+    const p = byId(st, paxId);
+    if (yes) {
+      m.ok = true;
+      log(st, 'ok', `${p.name} accetta di passare da ${m.from} a ${m.to}`);
+      if (pr.moves.every(x => x.ok)) {
+        pr.moves.forEach(x => { byId(st, x.id).seat = x.to; });
+        st.props = st.props.filter(x => x !== pr);
+        st.seen.push(pr.key);
+        log(st, 'done', `Scambio #${pr.id} confermato: ${pr.members.map(id => byId(st, id).name).join(', ')} ora siedono vicini (${pr.block[0]}–${pr.block[pr.block.length - 1]})`);
+        runMatcher(st);
+      }
+    } else {
+      p.declined.push(pr.key);
+      st.props = st.props.filter(x => x !== pr);
+      log(st, 'no', `${p.name} rifiuta la proposta #${pr.id}: non gli verrà riproposta, si ricalcola`);
+      runMatcher(st);
+    }
+  }
+
+  function removePax(st, id) {
+    const p = byId(st, id); if (!p) return;
+    st.props.filter(pr => pr.moves.some(m => m.id === id)).forEach(pr => log(st, 'no', `Proposta #${pr.id} annullata: ${p.name} ha lasciato il volo`));
+    st.props = st.props.filter(pr => !pr.moves.some(m => m.id === id));
+    st.pax.forEach(q => { if (q.pref && q.pref.kind === 'pax' && q.pref.id === id) q.pref = { kind: 'seat', seat: p.seat }; });
+    st.pax = st.pax.filter(q => q !== p);
+    log(st, 'join', `${p.name} (${p.seat}) si cancella dal volo`);
+    runMatcher(st);
+  }
+  function setWilling(st, id, v) {
+    const p = byId(st, id); if (!p) return;
+    p.willing = v;
+    if (!v) st.props.filter(pr => pr.moves.some(m => m.id === id && m.role === 'displaced')).forEach(pr => { st.props = st.props.filter(x => x !== pr); log(st, 'no', `Proposta #${pr.id} annullata: ${p.name} non è più disponibile`); });
+    log(st, 'join', `${p.name} ${v ? 'è di nuovo disponibile' : 'non è più disponibile'} a cedere il posto`);
+    runMatcher(st);
+  }
+  function setOpt(st, k, v) { st.opts[k] = v; st.seen = st.seen.filter(s => !s.startsWith('w:')); log(st, 'join', 'Regole cambiate: ricalcolo'); runMatcher(st); }
+
+  /* ---------- Scenarios ---------- */
+  function presetBrief() {
+    const st = newState(32);
+    addPax(st, { name: 'Persona A2', seat: '31B' });
+    addPax(st, { name: 'Persona B', seat: '31C' });
+    addPax(st, { name: 'Persona A', seat: '14B', pref: { kind: 'pax', id: 1 } });
+    return st;
+  }
+  function presetFriend() {
+    const st = newState(32);
+    addPax(st, { name: 'Sara', seat: '22D', willing: false });
+    addPax(st, { name: 'Paolo', seat: '22F' });
+    addPax(st, { name: 'Giulia', seat: '8A', pref: { kind: 'seat', seat: '22E' } });
+    return st;
+  }
+  function presetCrowded() {
+    const st = newState(32);
+    let s = 20261210;
+    const rnd = () => (s = s * 16807 % 2147483647) / 2147483647;
+    const F = ['Alessio', 'Beatrice', 'Carlo', 'Daria', 'Emma', 'Fabio', 'Gaia', 'Ivan', 'Lara', 'Matteo', 'Noemi', 'Omar', 'Pietro', 'Rita', 'Simone', 'Teresa', 'Ugo', 'Vera', 'Walter', 'Zoe', 'Bruno', 'Cecilia', 'Diego', 'Federica', 'Greta', 'Leo', 'Marta', 'Nadia', 'Oscar', 'Riccardo'];
+    const reserved = new Set(['14B', '31A', '31B', '31C', '8A', '22E', '22F', '9D', '9E', '19E', '5C', '11F', '3A', '27B', '30F', '2A']);
+    let n = 0;
+    for (let r = 1; r <= st.rows; r++) for (const c of L) {
+      const seat = r + c;
+      if (reserved.has(seat) || rnd() > 0.45) continue;
+      addPax(st, { name: F[Math.floor(rnd() * F.length)] + ' ' + 'BCDFGLMNPRST'[Math.floor(rnd() * 12)] + '.', seat, willing: rnd() > 0.2 }, true);
+      n++;
+    }
+    log(st, 'join', `${n} passeggeri già iscritti al volo, senza preferenze`);
+    const id = nm => st.pax.find(p => p.name === nm).id;
+    addPax(st, { name: 'Persona A2', seat: '31B' });
+    addPax(st, { name: 'Persona B', seat: '31C' });
+    addPax(st, { name: 'Persona A', seat: '14B', pref: { kind: 'pax', id: id('Persona A2') } });
+    addPax(st, { name: 'Paolo', seat: '22F' });
+    addPax(st, { name: 'Giulia', seat: '8A', pref: { kind: 'seat', seat: '22E' } });
+    addPax(st, { name: 'Chiara', seat: '9D' });
+    addPax(st, { name: 'Nicola', seat: '9E', pref: { kind: 'pax', id: id('Chiara') } });
+    addPax(st, { name: 'Elena', seat: '19E' });
+    addPax(st, { name: 'Marco', seat: '5C', pref: { kind: 'pax', id: id('Elena') } });
+    addPax(st, { name: 'Sofia', seat: '11F' });
+    addPax(st, { name: 'Luca', seat: '3A', pref: { kind: 'pax', id: id('Sofia') } });
+    addPax(st, { name: 'Davide', seat: '27B', pref: { kind: 'pax', id: id('Sofia') } });
+    addPax(st, { name: 'Irene', seat: '30F' });
+    addPax(st, { name: 'Tommaso', seat: '2A', pref: { kind: 'pax', id: id('Irene') } });
+    return st;
+  }
+
+  const api = { L, norm, rowOf, colOf, typeOf, newState, groups, satisfied, contiguous, seatsOf, locks, planFor, runMatcher, addPax, respond, removePax, setWilling, setOpt, byId, presetBrief, presetFriend, presetCrowded };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SeatMatch = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+{
+const M = window.SeatMatch, $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const PAL = ['#d6246e', '#0e9f6e', '#7c3aed', '#0284c7', '#b7791f', '#475569', '#db2777', '#059669'];
+const PRESETS = { crowded: M.presetCrowded, brief: M.presetBrief, friend: M.presetFriend, empty: () => M.newState(32) };
+let st, preset = 'crowded', sel = null, target = 'fs', colours = {};
+const KEY = 'seatswap-v1';
+function save() { try { localStorage.setItem(KEY, JSON.stringify({ st, preset })); } catch (e) {} }
+function load(p) { preset = p; st = PRESETS[p](); sel = null; colours = {}; render(); save(); }
+
+function groupInfo() {
+  const gs = M.groups(st), bySeat = {}, byPax = {};
+  gs.forEach(g => {
+    const k = Math.min(...g.members);
+    if (!(k in colours)) colours[k] = Object.keys(colours).length % PAL.length;
+    const info = { g, c: PAL[colours[k]], sat: M.satisfied(st, g) };
+    g.members.forEach(id => byPax[id] = info);
+    g.anchors.forEach(s => bySeat[s] = info);
+  });
+  return { gs, bySeat, byPax };
+}
+
+function render() {
+  const gi = groupInfo(), lk = M.locks(st), occ = new Map(st.pax.map(p => [p.seat, p]));
+  $('o-aisle').checked = st.opts.aisle; $('o-strict').checked = st.opts.strict; $('o-max').value = st.opts.maxMoved;
+  document.querySelectorAll('#presets button').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === preset));
+  // cabin
+  let h = '';
+  M.L.forEach((l, i) => { const c = i < 3 ? i : i + 1; h += `<div class="cell" style="--r:0;--c:${c}">${l}</div>`; });
+  for (let r = 1; r <= st.rows; r++) {
+    h += `<div class="cell" style="--r:${r};--c:3">${r}</div>`;
+    M.L.forEach((l, i) => {
+      const s = r + l, c = i < 3 ? i : i + 1, p = occ.get(s);
+      let cls = 'cell seat', style = `--r:${r};--c:${c}`, txt = '', tip = s + ' · ' + M.typeOf(s);
+      const info = p ? gi.byPax[p.id] : gi.bySeat[s];
+      if (p) { cls += ' reg'; txt = p.name.replace(/[^A-Za-zÀ-ú0-9 ]/g, '').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase(); tip += ' · ' + p.name; if (!p.willing && !info) cls += ' off'; }
+      if (info) { style += ';--gc:' + info.c; cls += p ? ' grp' + (info.sat ? ' sat' : '') : ' anc'; if (!p) { txt = '◆'; tip += ' · amico non iscritto'; } }
+      if (lk.seats.has(s)) cls += ' lock';
+      if (sel === s) cls += ' sel';
+      h += `<button class="${cls}" style="${style}" data-s="${s}" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(txt)}</button>`;
+    });
+  }
+  $('cabin').innerHTML = h;
+  // kpis
+  const nSat = gi.gs.filter(g => M.satisfied(st, g)).length, missing = st.props.reduce((a, p) => a + p.moves.filter(m => !m.ok).length, 0);
+  $('kpis').innerHTML = [[st.pax.length, 'iscritti al volo'], [`${nSat}/${gi.gs.length}`, 'gruppi già vicini'], [st.props.length, 'proposte aperte'], [missing, 'risposte attese']]
+    .map(([v, l]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join('');
+  // proposals
+  const nm = id => esc(M.byId(st, id).name);
+  $('props').innerHTML = st.props.length ? st.props.map(pr => {
+    const info = gi.byPax[pr.members[0]];
+    const who = pr.members.map(nm).concat(pr.anchors.map(s => 'amico in ' + s)).join(', ');
+    return `<article class="card" style="--gc:${info ? info.c : 'var(--acc)'}"><h3>#${pr.id} · Riunire ${who}</h3><p class="meta">Fila ${parseInt(pr.block[0], 10)}, posti ${pr.block.join(' ')}</p>` +
+      pr.moves.map(m => {
+        const p = M.byId(st, m.id), ta = M.typeOf(m.from), tb = M.typeOf(m.to);
+        const role = m.role === 'member' ? (p.pref ? 'ha chiesto lo scambio' : 'del gruppo, deve confermare') : `cede il posto · ${ta === tb ? 'stesso tipo (' + ta + ')' : ta + ' → ' + tb}`;
+        const act = m.ok ? `<span class="yes">✓ ${m.role === 'member' && p.pref ? 'richiedente' : 'accettato'}</span>` :
+          `<span class="acts"><button class="btn-ok" data-a="yes" data-pr="${pr.id}" data-id="${m.id}">Accetta</button><button class="btn-no" data-a="no" data-pr="${pr.id}" data-id="${m.id}">Rifiuta</button></span>`;
+        return `<div class="mv"><span class="who"><b>${esc(p.name)}</b> ${m.from} → <b>${m.to}</b><span class="sub">${role}</span></span>${act}</div>`;
+      }).join('') + `</article>`;
+  }).join('') : '<p class="empty">Nessuna proposta aperta. Registra un passeggero con una preferenza per avviare il calcolo.</p>';
+  // waiting
+  const ws = Object.values(st.waiting);
+  $('wait').innerHTML = ws.length ? ws.map(w => {
+    const info = gi.byPax[w.members[0]];
+    const who = w.members.map(nm).concat(w.anchors.map(s => 'amico in ' + s)).join(', ');
+    const tip = w.ask && w.ask.length ? `<p><b>Al gate:</b> chiedere a chi siede in ${w.ask.join(', ')}, che non è sull’app.</p>` : '';
+    return `<div class="wait" style="--gc:${info ? info.c : 'var(--mute)'}"><b>${who}</b><p>${esc(w.reason)}</p>${tip}</div>`;
+  }).join('') : '<p class="empty">Nessun gruppo bloccato.</p>';
+  // log
+  $('log').innerHTML = st.log.map(l => `<li class="${l.kind}">${esc(l.text)}</li>`).join('');
+  // pax select
+  const cur = $('fp').value;
+  $('fp').innerHTML = st.pax.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => `<option value="${p.id}">${esc(p.name)} · ${p.seat}</option>`).join('');
+  if (cur) $('fp').value = cur;
+  inspector(occ, gi);
+  requestAnimationFrame(drawArrows);
+}
+
+function inspector(occ, gi) {
+  const el = $('insp');
+  if (!sel) { el.textContent = 'Tocca un posto per vederne i dettagli o per usarlo nel modulo.'; return; }
+  const p = occ.get(sel);
+  if (!p) { el.innerHTML = `<span><b>${sel}</b> · ${M.typeOf(sel)} · non noto all’app (vuoto o passeggero non iscritto)</span>`; return; }
+  const info = gi.byPax[p.id];
+  const pref = !p.pref ? 'nessuna preferenza' : p.pref.kind === 'pax' ? 'vuole stare accanto a ' + esc(M.byId(st, p.pref.id).name) : 'vuole stare accanto al posto ' + p.pref.seat;
+  el.innerHTML = `<span><b>${esc(p.name)}</b> · ${p.seat} · ${M.typeOf(p.seat)} · ${pref}${info ? (info.sat ? ' · gruppo già vicino' : ' · gruppo da riunire') : ''}</span>
+    <button data-i="will">${p.willing ? 'Segna come non disponibile' : 'Segna come disponibile'}</button><button data-i="del">Cancella dal volo</button>`;
+}
+
+function drawArrows() {
+  const svg = $('arrows'), plane = $('plane');
+  const W = plane.offsetWidth, H = plane.offsetHeight;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const pos = s => { const b = plane.querySelector(`[data-s="${s}"]`); return b ? [b.offsetLeft + b.offsetWidth / 2, b.offsetTop + b.offsetHeight / 2] : null; };
+  let h = '<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--acc)"/></marker></defs>';
+  st.props.forEach(pr => pr.moves.forEach(m => {
+    const a = pos(m.from), b = pos(m.to); if (!a || !b) return;
+    const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy) || 1, k = Math.min(60, d * .25) * (m.role === 'member' ? 1 : -1);
+    const cx = (a[0] + b[0]) / 2 - dy / d * k, cy = (a[1] + b[1]) / 2 + dx / d * k;
+    const sh = 15 / d, ex = b[0] - dx * sh, ey = b[1] - dy * sh;
+    h += `<path class="mv-line" d="M${a[0]} ${a[1]}Q${cx} ${cy} ${ex} ${ey}" fill="none" style="stroke:var(--acc)" stroke-width="${m.role === 'member' ? 3 : 2}" stroke-linecap="round" marker-end="url(#ah)" opacity="${m.ok ? 1 : .8}"/>`;
+  }));
+  svg.innerHTML = h;
+}
+const ro = new ResizeObserver(() => drawArrows());
+ro.observe($('plane'));
+
+// events
+$('presets').addEventListener('click', e => { const b = e.target.closest('button'); if (b) load(b.dataset.p); });
+$('o-aisle').addEventListener('change', e => { M.setOpt(st, 'aisle', e.target.checked); render(); save(); });
+$('o-strict').addEventListener('change', e => { M.setOpt(st, 'strict', e.target.checked); render(); save(); });
+$('o-max').addEventListener('change', e => { M.setOpt(st, 'maxMoved', +e.target.value); render(); save(); });
+$('cabin').addEventListener('click', e => {
+  const b = e.target.closest('[data-s]'); if (!b) return;
+  sel = b.dataset.s;
+  if (!st.pax.some(p => p.seat === sel) || target === 'fps') $(target).value = sel;
+  render();
+});
+$('insp').addEventListener('click', e => {
+  const b = e.target.closest('[data-i]'); if (!b) return;
+  const p = st.pax.find(x => x.seat === sel); if (!p) return;
+  if (b.dataset.i === 'del') { M.removePax(st, p.id); sel = null; } else M.setWilling(st, p.id, !p.willing);
+  render(); save();
+});
+['fs', 'fps'].forEach(id => $(id).addEventListener('focus', () => target = id));
+$('fk').addEventListener('change', () => { const v = $('fk').value; $('fp').hidden = v !== 'pax'; $('fps').hidden = v !== 'seat'; target = v === 'seat' ? 'fps' : 'fs'; });
+$('f').addEventListener('submit', e => {
+  e.preventDefault();
+  const k = $('fk').value;
+  if (k === 'pax' && !st.pax.length) { $('ferr').textContent = 'Non ci sono ancora passeggeri iscritti da scegliere.'; return; }
+  const pref = k === 'pax' ? { kind: 'pax', id: +$('fp').value } : k === 'seat' ? { kind: 'seat', seat: $('fps').value } : null;
+  const err = M.addPax(st, { name: $('fn').value, seat: $('fs').value, pref, willing: $('fw').checked });
+  $('ferr').textContent = err || '';
+  if (err) return;
+  $('fn').value = ''; $('fs').value = ''; $('fps').value = ''; sel = null;
+  render(); save();
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  M.respond(st, +b.dataset.pr, +b.dataset.id, b.dataset.a === 'yes');
+  render(); save();
+});
+
+// boot
+let saved = null;
+try { saved = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+if (saved && saved.st && Array.isArray(saved.st.pax)) { st = saved.st; preset = saved.preset; render(); } else load('crowded');
+}
+</script>
+</body>
+</html>
