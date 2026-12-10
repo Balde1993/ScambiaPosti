@@ -11,7 +11,8 @@ const pass = (name: string, seat: string, opts: { carrier?: string; flight?: str
 function setup() {
   const db = openDb(':memory:');
   const sent: { to: string; code: string }[] = [];
-  const t = 1_800_000_000_000;
+  // 10 December: the test passes are for 18 December (day 352).
+  let t = new Date(2026, 11, 10, 10).getTime();
   const app = createApp({ db, secret: 's', now: () => t, ipOf: () => '10.0.0.1', mailer: async (to, code) => { sent.push({ to, code }); } });
   const call = async (method: string, path: string, body?: unknown, token?: string) => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -35,7 +36,7 @@ function setup() {
       call: (method: string, path: string, b?: unknown) => call(method, path, b, token),
     };
   };
-  return { db, user, call };
+  return { db, user, call, setNow: (ms: number) => { t = ms; } };
 }
 
 test('flights need an account', async () => {
@@ -233,4 +234,83 @@ test('flights saved before cabin layouts still load', async () => {
   const again = await anna.current();
   assert.equal(again.cabin.config, '3-3');
   assert.equal(again.rows, 60);
+});
+
+test('scanning a new pass with another seat moves me, and cancels my proposals', async () => {
+  const s = setup();
+  const anna = await s.user('anna@b.it');
+  const bruno = await s.user('bruno@b.it');
+  const ada = await s.user('ada@b.it');
+  await bruno.patch({ sameTypeOnly: false });
+  const fa = (await anna.join(pass('BIANCHI/ANNA', '14B'))).json.flight;
+  await bruno.join(pass('NERI/BRUNO', '31C'));
+  const fd = (await ada.join(pass('VERDI/ADA', '31B'))).json.flight;
+  assert.ok((await anna.companion(fa.id, { paxId: fd.me.id })).json.flight.proposal);
+
+  // Ada gets moved to 31A at the airport: she is already next to... nobody; Anna's swap is recomputed.
+  const moved = await ada.join(pass('VERDI/ADA', '31A'));
+  assert.equal(moved.status, 200);
+  assert.equal(moved.json.flight.me.seat, '31A');
+  assert.equal(moved.json.flight.me.id, fd.me.id, 'same passenger, new seat');
+  const a = await anna.current();
+  assert.ok(a.pax.some((p: any) => p.seat === '31A') && !a.pax.some((p: any) => p.seat === '31B'));
+  assert.ok(a.proposal, 'a new proposal around 31A');
+  assert.ok(a.proposal.moves.every((m: any) => m.to !== '31B' || m.id !== fd.me.id));
+
+  // A seat already held by someone else is refused.
+  const clash = await ada.join(pass('VERDI/ADA', '31C'));
+  assert.equal(clash.json.reason, 'seat_taken');
+  assert.equal((await ada.current()).me.seat, '31A');
+});
+
+test('flights that have already left are refused, demo flights never', async () => {
+  const s = setup();
+  s.setNow(new Date(2026, 11, 20, 10).getTime()); // 20 December, the test passes are for the 18th
+  const u = await s.user('u@b.it');
+  const r = await u.join(pass('ROSSI/UGO', '10A'));
+  assert.equal(r.status, 409);
+  assert.equal(r.json.error, 'flight_departed');
+  assert.equal((await u.join(SAMPLE_PASS)).status, 200, 'the sample pass works all year');
+});
+
+test('the same boarding pass cannot be used by a second account', async () => {
+  const s = setup();
+  const anna = await s.user('anna@b.it');
+  const other = await s.user('other@b.it');
+  assert.equal((await anna.join(pass('BIANCHI/ANNA', '14B'))).status, 200);
+  const r = await other.join(pass('BIANCHI/ANNA', '14B'));
+  assert.equal(r.status, 409);
+  assert.equal(r.json.error, 'pass_in_use');
+  // Even with a new seat on the same booking (e.g. a reprint), it is still Anna's pass.
+  assert.equal((await other.join(pass('BIANCHI/ANNA', '20F'))).json.error, 'pass_in_use');
+  // A different passenger on the same seat is the usual "seat taken".
+  assert.equal((await other.join(pass('ROSSI/EVA', '14B'))).json.reason, 'seat_taken');
+});
+
+test('joining from a picture of the pass (PDF417, Aztec, QR); unreadable pictures are refused', async () => {
+  const full = await import('zxing-wasm/full');
+  const { readFileSync } = await import('node:fs');
+  const { createRequire } = await import('node:module');
+  // Local .wasm, so the test never downloads the decoder from a CDN.
+  const buf = readFileSync(createRequire(import.meta.url).resolve('zxing-wasm/full/zxing_full.wasm'));
+  full.prepareZXingModule({ overrides: { wasmBinary: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer } });
+  const picture = async (text: string, format: 'PDF417' | 'Aztec' | 'QRCode') => {
+    const w = await full.writeBarcode(text, { format, scale: 3 });
+    return Buffer.from(await w.image!.arrayBuffer()).toString('base64');
+  };
+
+  const s = setup();
+  const seats = { PDF417: '10A', Aztec: '11B', QRCode: '12C' } as const;
+  for (const [format, seat] of Object.entries(seats) as [keyof typeof seats, string][]) {
+    const u = await s.user(`${format.toLowerCase()}@b.it`);
+    const r = await u.call('POST', '/flights/join-image', { image: await picture(pass(`USER/${format}`, seat), format) });
+    assert.equal(r.status, 200, format);
+    assert.equal(r.json.flight.me.seat, seat);
+    assert.equal(r.json.barcode, pass(`USER/${format}`, seat), 'the app gets the barcode text back to keep the pass');
+  }
+  const u = await s.user('x@b.it');
+  assert.equal((await u.call('POST', '/flights/join-image', { image: Buffer.from('not an image').toString('base64') })).json.error, 'no_barcode');
+  assert.equal((await u.call('POST', '/flights/join-image', { image: await picture('hello world', 'QRCode') })).json.error, 'bad_pass');
+  assert.equal((await u.call('POST', '/flights/join-image', {})).json.error, 'bad_image');
+  assert.equal((await u.call('POST', '/flights/join-image', { image: 'A'.repeat(12 * 1024 * 1024) })).json.error, 'image_too_large');
 });

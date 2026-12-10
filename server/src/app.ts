@@ -269,7 +269,7 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     return c.json({ ok: true });
   });
 
-  registerFlightRoutes(app, db, now);
+  registerFlightRoutes(app, db, now, secret);
 
   app.notFound((c) => fail(c, 404, 'not_found', 'Indirizzo API inesistente.'));
   app.onError((err, c) => {

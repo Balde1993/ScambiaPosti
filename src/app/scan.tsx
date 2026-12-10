@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
 import { router, useFocusEffect } from 'expo-router';
 import { errorText, useI18n } from '@/i18n';
 import { parseBoardingPass, SAMPLE_PASS, SAMPLE_PASS_WIDE, type ParseError } from '@shared/bcbp';
@@ -11,7 +12,7 @@ import { BackButton, Button, C, Screen, s } from '@/ui/kit';
 
 export default function Scan() {
   const { t } = useI18n();
-  const { joinFlight } = useApp();
+  const { joinFlight, joinFlightFromImage } = useApp();
   const [busy, setBusy] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   // Kept as a code or error object, so the text follows a language change.
@@ -40,6 +41,31 @@ export default function Scan() {
     } catch (e) {
       setError({ api: e });
       handled.current = false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * The pass is often on this very phone (wallet, PDF, email): pick a screenshot of it.
+   * The server reads the barcode, because on iOS Expo can only read QR codes from images.
+   */
+  const fromImage = async () => {
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      base64: true,
+      quality: 1,
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+    });
+    const image = picked.canceled ? null : picked.assets[0]?.base64;
+    if (!image) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await joinFlightFromImage(image);
+      router.replace('/flight');
+    } catch (e) {
+      setError({ api: e });
     } finally {
       setBusy(false);
     }
@@ -90,8 +116,11 @@ export default function Scan() {
 
       {error ? <Text accessibilityLiveRegion="polite" style={{ color: '#ff9b88', fontSize: 15, fontWeight: '600' }}>{errorMessage()}</Text> : null}
 
+      <Button label={t('scan.fromImage')} variant="blue" busy={busy} onPress={fromImage} />
+      <Text style={{ color: '#b8c4d6', fontSize: 13, textAlign: 'center' }}>{t('scan.fromImageNote')}</Text>
+
       <View style={{ marginTop: 'auto', gap: 8 }}>
-        <Button label={t('scan.useSample')} variant="outline" style={{ borderColor: 'rgba(255,255,255,0.35)' }} busy={busy} onPress={() => accept(SAMPLE_PASS)} />
+        <Button label={t('scan.useSample')} variant="outline" style={{ borderColor: 'rgba(255,255,255,0.35)' }} disabled={busy} onPress={() => accept(SAMPLE_PASS)} />
         <Text style={{ color: '#b8c4d6', fontSize: 13, textAlign: 'center' }}>{t('scan.sampleNote')}</Text>
         <Button label={t('scan.useSampleWide')} variant="outline" style={{ borderColor: 'rgba(255,255,255,0.35)' }} disabled={busy} onPress={() => accept(SAMPLE_PASS_WIDE)} />
         <Text style={{ color: '#b8c4d6', fontSize: 13, textAlign: 'center' }}>{t('scan.sampleWideNote')}</Text>

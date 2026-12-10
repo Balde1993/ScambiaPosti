@@ -34,6 +34,11 @@ export const it = {
     proposal_not_found: 'Questa proposta non è più valida: lo scambio è stato ricalcolato.',
     nothing_to_answer: 'Hai già risposto, oppure la proposta è cambiata.',
     invalid_companion: 'Compagno di viaggio non valido.',
+    flight_departed: 'Questo volo è già partito: scansiona la carta di un volo che deve ancora partire.',
+    no_barcode: 'Nell’immagine non troviamo il codice della carta d’imbarco. Prova con uno screenshot più nitido, con il codice intero.',
+    bad_image: 'Immagine non valida.',
+    image_too_large: 'Immagine troppo grande (massimo 8 MB).',
+    pass_in_use: 'Questa carta d’imbarco è già registrata da un altro account. Se è la tua, accedi con quell’account.',
   },
   home: {
     hello: 'Ciao {name}',
@@ -45,6 +50,7 @@ export const it = {
     pending: 'Proposta in attesa di risposta',
     asked: 'Qualcuno ti chiede di cambiare posto',
     answer: 'Rispondi alla richiesta',
+    seatChanged: 'Ti hanno cambiato posto? Scansiona la nuova carta',
     seeStatus: 'Vedi lo stato dello scambio',
     whoWith: 'Con chi viaggi?',
     newFlight: 'Nuovo volo',
@@ -105,6 +111,8 @@ export const it = {
     useSample: 'Usa una carta di esempio',
     sampleNote: 'Esempio: Marta Rossi, XY 2381 Roma → Barcellona, posto 14C',
     useSampleWide: 'Esempio su un aereo grande',
+    fromImage: 'Carica uno screenshot della carta',
+    fromImageNote: 'Se la carta è sul telefono (Wallet, PDF, email), fai uno screenshot e caricalo qui.',
     sampleWideNote: 'XY 1500 Roma → New York, due corridoi (3-3-3), posto 24E',
     errors: {
       too_short: 'Codice troppo corto: non sembra una carta d’imbarco.',

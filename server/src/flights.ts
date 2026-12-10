@@ -1,6 +1,7 @@
+import { createHmac } from 'node:crypto';
 import type { Context, Hono } from 'hono';
 import {
-  addPax, byId, groups, newFlight, normSeat, proposalFor, removePax, respond, runMatcher, satisfied, setCabin, setWilling, upgradeState,
+  addPax, byId, changeSeat, groups, newFlight, normSeat, proposalFor, removePax, respond, runMatcher, satisfied, setCabin, setWilling, upgradeState,
   type FlightState, type Pref, type Proposal, type Waiting,
 } from '../../shared/matcher.ts';
 import { parseBoardingPass } from '../../shared/bcbp.ts';
@@ -8,6 +9,7 @@ import { cabinRows, guessCabin, seatExists, type Cabin } from '../../shared/cabi
 import type { AppEnv } from './app.ts';
 import type { DB } from './db.ts';
 import { createDemoFlight, demoFlightFor } from './demo.ts';
+import { MAX_IMAGE_BYTES, readBarcodesInImage } from './barcode.ts';
 
 /**
  * Flights live on the server: every passenger of a flight sees the same state, and the matcher
@@ -138,7 +140,7 @@ export function leaveAllFlights(db: DB, userId: string, t: number) {
   }
 }
 
-export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => number) {
+export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => number, secret: string) {
   const err = (c: Context, status: 400 | 403 | 404 | 409, error: string, extra: object = {}) => c.json({ error, ...extra }, status);
   const body = async (c: Context): Promise<Record<string, unknown>> => {
     try {
@@ -182,12 +184,32 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
   /**
    * Join a flight with the text read from the boarding pass barcode. The server reads it itself,
    * so the seat is the one printed on the pass, not one typed by the user.
+   * Scanning again is how a seat change is registered.
    */
   app.post('/flights/join', async (c) => {
     const b = await body(c);
     if (typeof b.barcode !== 'string' || b.barcode.length > 2000) return err(c, 400, 'bad_pass', { reason: 'too_short' });
+    return joinWithBarcode(c, b.barcode);
+  });
+
+  /**
+   * Join with a picture of the boarding pass (screenshot of a wallet pass, photo): base64 PNG or
+   * JPEG. The image is only decoded in memory, never stored or logged.
+   */
+  app.post('/flights/join-image', async (c) => {
+    const b = await body(c);
+    if (typeof b.image !== 'string' || b.image.length === 0) return err(c, 400, 'bad_image');
+    // base64 is 4/3 of the bytes: refuse oversized uploads before decoding them.
+    if (b.image.length > Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 4) return err(c, 400, 'image_too_large');
+    const texts = await readBarcodesInImage(Buffer.from(b.image, 'base64'));
+    if (texts.length === 0) return err(c, 400, 'no_barcode');
+    const barcode = texts.find((x) => parseBoardingPass(x, new Date(now())).ok) ?? texts[0];
+    return joinWithBarcode(c, barcode);
+  });
+
+  const joinWithBarcode = (c: Context<AppEnv>, barcode: string) => {
     const t = now();
-    const parsed = parseBoardingPass(b.barcode, new Date(t));
+    const parsed = parseBoardingPass(barcode, new Date(t));
     if (!parsed.ok) return err(c, 400, 'bad_pass', { reason: parsed.error });
     const pass = parsed.pass;
     const user = c.get('user');
@@ -195,6 +217,12 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
     const date = isoDate(pass.date);
     const flightId = `${pass.carrier}${number}-${date}`;
     const demo = demoFlightFor(pass.carrier, number);
+    // The pass has the day but not the year: a day already gone means a flight that has left.
+    // Demo flights are exempt, so the sample passes keep working all year.
+    if (!demo && date < isoDate(new Date(t))) return err(c, 409, 'flight_departed', { date });
+    const passHash = createHmac('sha256', secret)
+      .update(['pass', flightId, pass.surname.toUpperCase(), pass.firstName.toUpperCase(), pass.pnr.toUpperCase()].join('|'))
+      .digest('hex');
 
     return tx(db, () => {
       let row = loadRow(db, flightId);
@@ -209,28 +237,40 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
         row = loadRow(db, flightId)!;
       }
       const st = loadState(row);
-      // Already on this flight (e.g. scanned again): just return it.
-      const existing = myPaxId(db, flightId, user.id);
-      if (existing !== undefined && byId(st, Number(existing))) {
-        db.prepare('UPDATE flight_members SET joined_at = ? WHERE flight_id = ? AND user_id = ?').run(t, flightId, user.id);
-        return c.json({ flight: view(db, row, st, Number(existing)) });
-      }
+
+      // The same pass already belongs to another account on this flight.
+      const owner = db.prepare('SELECT user_id FROM flight_members WHERE flight_id = ? AND pass_hash = ? AND user_id != ?')
+        .get(flightId, passHash, user.id) as { user_id: string } | undefined;
+      if (owner) return err(c, 409, 'pass_in_use');
+
       // A seat the guessed layout doesn't have (e.g. 40J on a "3-3"): the aircraft is bigger than guessed.
       if (st.cabin.guessed && !seatExists(st.cabin, pass.seat)) {
         const seen = st.pax.flatMap((p) => (p.pref?.kind === 'seat' ? [p.seat, p.pref.seat] : [p.seat]));
         const bigger = guessCabin([...seen, pass.seat]);
         if (bigger) setCabin(st, bigger);
       }
+
+      // Already on this flight: a new pass with a different seat means the seat was changed.
+      const existing = myPaxId(db, flightId, user.id);
+      if (existing !== undefined && byId(st, Number(existing))) {
+        const reason = changeSeat(st, Number(existing), pass.seat);
+        if (reason) return err(c, 409, 'join_failed', { reason });
+        db.prepare('UPDATE flight_members SET joined_at = ?, pass_hash = ? WHERE flight_id = ? AND user_id = ?').run(t, passHash, flightId, user.id);
+        save(db, flightId, st, t);
+        return c.json({ flight: view(db, row, st, Number(existing)), barcode });
+      }
+
       const reason = addPax(st, { name: pass.displayName, seat: pass.seat, willing: user.settings.willing, strict: user.settings.sameTypeOnly });
       if (reason) return err(c, 409, 'join_failed', { reason });
       const paxId = st.pax[st.pax.length - 1].id;
-      db.prepare(`INSERT INTO flight_members (flight_id, user_id, pax_id, joined_at) VALUES (?, ?, ?, ?)
-                  ON CONFLICT(flight_id, user_id) DO UPDATE SET pax_id = excluded.pax_id, joined_at = excluded.joined_at`)
-        .run(flightId, user.id, paxId, t);
+      db.prepare(`INSERT INTO flight_members (flight_id, user_id, pax_id, joined_at, pass_hash) VALUES (?, ?, ?, ?, ?)
+                  ON CONFLICT(flight_id, user_id) DO UPDATE SET pax_id = excluded.pax_id, joined_at = excluded.joined_at, pass_hash = excluded.pass_hash`)
+        .run(flightId, user.id, paxId, t, passHash);
       save(db, flightId, st, t);
-      return c.json({ flight: view(db, row, st, paxId) });
+      return c.json({ flight: view(db, row, st, paxId), barcode });
     });
-  });
+  };
+
 
   /** Who I want to sit next to: a passenger on the app ({ paxId }) or a seat ({ seat }). */
   app.post('/flights/:id/companion', async (c) => {

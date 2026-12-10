@@ -80,6 +80,8 @@ export function openDb(path: string): DB {
   // Columns added after the first version: bring databases created earlier up to date.
   addColumn(db, 'users', 'locale', "TEXT NOT NULL DEFAULT 'it'");
   addColumn(db, 'login_codes', 'locale', "TEXT NOT NULL DEFAULT 'it'");
+  // Keyed hash of the boarding pass (flight, name, booking code): recognises the same pass on another account.
+  addColumn(db, 'flight_members', 'pass_hash', 'TEXT');
   return db;
 }
 

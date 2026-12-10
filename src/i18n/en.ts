@@ -32,6 +32,11 @@ export const en: Messages = {
     proposal_not_found: 'This proposal is no longer valid: the swap was recalculated.',
     nothing_to_answer: 'You already answered, or the proposal has changed.',
     invalid_companion: 'Invalid travel companion.',
+    flight_departed: 'This flight has already left: scan the pass of a flight that is still to depart.',
+    no_barcode: 'We can’t find the boarding pass barcode in this picture. Try a sharper screenshot showing the whole code.',
+    bad_image: 'Invalid picture.',
+    image_too_large: 'Picture too large (8 MB max).',
+    pass_in_use: 'This boarding pass is already registered by another account. If it is yours, sign in with that account.',
   },
   home: {
     hello: 'Hi {name}',
@@ -43,6 +48,7 @@ export const en: Messages = {
     pending: 'Swap waiting for an answer',
     asked: 'Someone is asking you to change seats',
     answer: 'Answer the request',
+    seatChanged: 'Seat changed? Scan your new pass',
     seeStatus: 'See swap status',
     whoWith: 'Who are you travelling with?',
     newFlight: 'New flight',
@@ -103,6 +109,8 @@ export const en: Messages = {
     useSample: 'Use a sample pass',
     sampleNote: 'Sample: Marta Rossi, XY 2381 Rome → Barcelona, seat 14C',
     useSampleWide: 'Sample on a large aircraft',
+    fromImage: 'Upload a screenshot of the pass',
+    fromImageNote: 'If your pass is on this phone (Wallet, PDF, email), take a screenshot and upload it here.',
     sampleWideNote: 'XY 1500 Rome → New York, two aisles (3-3-3), seat 24E',
     errors: {
       too_short: 'Code too short: it doesn’t look like a boarding pass.',

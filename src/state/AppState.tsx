@@ -47,6 +47,8 @@ interface AppState {
   deleteAccount: () => Promise<void>;
   /** Registers me on the flight of this boarding pass (barcode text). Throws ApiError. */
   joinFlight: (barcode: string) => Promise<void>;
+  /** Same, from a picture of the pass (base64 JPEG). Throws ApiError. */
+  joinFlightFromImage: (imageBase64: string) => Promise<void>;
   /** Throws ApiError. */
   chooseCompanion: (target: { paxId: number } | { seat: string }) => Promise<void>;
   /** My answer to the proposal that asks me to move. Throws ApiError. */
@@ -199,16 +201,25 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       });
   }, [token, refresh]);
 
-  const joinFlight = useCallback(async (barcode: string) => {
-    const tk = needToken(token);
-    const { flight: f } = await api.joinFlight(tk, barcode);
+  /** After joining: keep the pass (barcode text) on the phone to show its details. */
+  const joined = useCallback(async (f: FlightView, barcode: string) => {
     const parsed = parseBoardingPass(barcode);
     if (parsed.ok) setPassState(parsed.pass);
     setFlight(f);
     await savePass(barcode).catch(() => {});
     // First boarding pass: the name printed on it becomes the profile name.
     if (user && !user.displayName) saveProfile({ displayName: f.me.name });
-  }, [token, user, saveProfile]);
+  }, [user, saveProfile]);
+
+  const joinFlight = useCallback(async (barcode: string) => {
+    const r = await api.joinFlight(needToken(token), barcode);
+    await joined(r.flight, r.barcode ?? barcode);
+  }, [token, joined]);
+
+  const joinFlightFromImage = useCallback(async (imageBase64: string) => {
+    const r = await api.joinFlightFromImage(needToken(token), imageBase64);
+    await joined(r.flight, r.barcode);
+  }, [token, joined]);
 
   const chooseCompanion = useCallback(async (target: { paxId: number } | { seat: string }) => {
     const tk = needToken(token);
@@ -252,9 +263,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       myProposal,
       myMove: myProposal?.moves.find((m) => m.id === me?.id && !m.ok),
       paxById,
-      startLogin, verifyLogin, signOut, deleteAccount, joinFlight, chooseCompanion, answer, answerFor, updateSettings,
+      startLogin, verifyLogin, signOut, deleteAccount, joinFlight, joinFlightFromImage, chooseCompanion, answer, answerFor, updateSettings,
     };
-  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, signOut, deleteAccount, joinFlight, chooseCompanion, answer, answerFor, updateSettings]);
+  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, signOut, deleteAccount, joinFlight, joinFlightFromImage, chooseCompanion, answer, answerFor, updateSettings]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

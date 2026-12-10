@@ -79,9 +79,9 @@ export const loadPass = () => SecureStore.getItemAsync(PASS_KEY);
 export const savePass = (raw: string) => SecureStore.setItemAsync(PASS_KEY, raw);
 export const clearPass = () => SecureStore.deleteItemAsync(PASS_KEY);
 
-async function request<T>(method: string, path: string, opts: { body?: unknown; token?: string | null } = {}): Promise<T> {
+async function request<T>(method: string, path: string, opts: { body?: unknown; token?: string | null; timeoutMs?: number } = {}): Promise<T> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 10_000);
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 10_000);
   let res: Response;
   try {
     res = await fetch(apiUrl() + path, {
@@ -114,7 +114,10 @@ export const api = {
 
   currentFlight: (token: string) => request<{ flight: FlightView | null }>('GET', '/flights/current', { token }),
   /** The server reads the barcode itself: the seat is the one printed on the pass. */
-  joinFlight: (token: string, barcode: string) => request<F>('POST', '/flights/join', { token, body: { barcode } }),
+  joinFlight: (token: string, barcode: string) => request<F & { barcode: string }>('POST', '/flights/join', { token, body: { barcode } }),
+  /** A picture of the pass (base64 JPEG): the server finds and reads the barcode, then discards the picture. */
+  joinFlightFromImage: (token: string, imageBase64: string) =>
+    request<F & { barcode: string }>('POST', '/flights/join-image', { token, body: { image: imageBase64 }, timeoutMs: 45_000 }),
   chooseCompanion: (token: string, flightId: string, target: { paxId: number } | { seat: string }) =>
     request<F>('POST', `/flights/${encodeURIComponent(flightId)}/companion`, { token, body: target }),
   respond: (token: string, flightId: string, proposalId: number, accept: boolean) =>

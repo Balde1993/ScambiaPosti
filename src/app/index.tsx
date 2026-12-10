@@ -49,6 +49,7 @@ export default function Home() {
               {myMove ? <Chip label={t('home.asked')} color="#b2321b" bg={C.coralSoft} /> : myProposal ? <Chip label={t('home.pending')} color="#b2321b" bg={C.coralSoft} /> : null}
               {myMove ? <Button label={t('home.answer')} onPress={() => router.push('/request')} /> : null}
               <Button label={companion ? t('home.seeStatus') : t('home.whoWith')} variant={myMove ? 'outline' : 'primary'} onPress={() => router.push(companion ? '/waiting' : '/companion')} />
+              <Button label={t('home.seatChanged')} variant="ghost" onPress={() => router.push('/scan')} />
             </>
           ) : (
             <>

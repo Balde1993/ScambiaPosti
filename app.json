@@ -40,6 +40,14 @@
         }
       ],
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Scambiaposti reads the barcode on a screenshot or photo of your boarding pass.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-notifications",
         {
           "color": "#1747c9"

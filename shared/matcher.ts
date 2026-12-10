@@ -368,6 +368,26 @@ export function removePax(st: FlightState, id: number) {
   runMatcher(st);
 }
 
+/**
+ * A passenger's seat changed (e.g. reassigned at the airport, then a new boarding pass scanned).
+ * Their proposals are cancelled and everything is recomputed. Returns an error code or null.
+ */
+export function changeSeat(st: FlightState, id: number, newSeat: string): JoinError | null {
+  const p = byId(st, id);
+  const seat = normSeat(newSeat);
+  if (!p || !seat || !seatExists(st.cabin, seat)) return 'bad_seat';
+  if (seat === p.seat) return null;
+  if (occ(st).get(seat)) return 'seat_taken';
+  st.props.filter((pr) => pr.moves.some((m) => m.id === id)).forEach((pr) => log(st, 'no', `Proposta #${pr.id} annullata: ${p.name} ha cambiato posto`));
+  st.props = st.props.filter((pr) => !pr.moves.some((m) => m.id === id));
+  log(st, 'join', `${p.name} cambia posto: ${p.seat} → ${seat}. Ricalcolo…`);
+  p.seat = seat;
+  // A preference for my own new seat makes no sense any more.
+  if (p.pref?.kind === 'seat' && p.pref.seat === seat) p.pref = null;
+  runMatcher(st);
+  return null;
+}
+
 export function setWilling(st: FlightState, id: number, v: boolean) {
   const p = byId(st, id);
   if (!p) return;
