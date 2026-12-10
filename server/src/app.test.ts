@@ -5,14 +5,14 @@ import { openDb } from './db.ts';
 
 function setup() {
   const db = openDb(':memory:');
-  const sent: { to: string; code: string }[] = [];
+  const sent: { to: string; code: string; locale: string }[] = [];
   let t = 1_800_000_000_000;
   let mailFails = false;
   const app = createApp({
     db, secret: 'test-secret', now: () => t, ipOf: () => '10.0.0.1',
-    mailer: async (to, code) => {
+    mailer: async (to, code, locale) => {
       if (mailFails) throw new Error('smtp down');
-      sent.push({ to, code });
+      sent.push({ to, code, locale });
     },
   });
   const call = async (method: string, path: string, body?: unknown, token?: string) => {
@@ -191,4 +191,50 @@ test('deleting the account removes user and sessions; the email can sign up agai
   const again = await s.signIn('a@b.it');
   assert.equal(again.json.isNew, true);
   assert.notEqual(again.json.user.id, v.json.user.id);
+});
+
+test('language: the email follows the app, the new account keeps it, and it can be changed', async () => {
+  const s = setup();
+  await s.call('POST', '/auth/start', { email: 'a@b.it', locale: 'en' });
+  assert.equal(s.sent[0].locale, 'en');
+  const v = await s.call('POST', '/auth/verify', { email: 'a@b.it', code: s.sent[0].code });
+  assert.equal(v.json.user.locale, 'en');
+  const it = await s.call('PATCH', '/me', { locale: 'it' }, v.json.token);
+  assert.equal(it.json.user.locale, 'it');
+  assert.equal((await s.call('PATCH', '/me', { locale: 'de' }, v.json.token)).status, 400);
+  s.advance(RESEND_AFTER_MS);
+  await s.call('POST', '/auth/start', { email: 'x@b.it', locale: 'klingon' });
+  assert.equal(s.sent[1].locale, 'it', 'unknown languages fall back to Italian');
+});
+
+test('email texts exist in every language', async () => {
+  const { emailFor, LOCALES } = await import('./mailer.ts');
+  for (const l of LOCALES) {
+    const m = emailFor('123456', l);
+    assert.match(m.subject, /123456/);
+    assert.match(m.text, /123456/);
+  }
+  assert.match(emailFor('1', 'en').text, /expires in 10 minutes/);
+});
+
+test('an old database without the locale column is upgraded on open', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { openDb } = await import('./db.ts');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'sp-'));
+  const file = join(dir, 'old.db');
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, display_name TEXT, seat_pref TEXT NOT NULL DEFAULT 'indifferente',
+    willing INTEGER NOT NULL DEFAULT 1, same_type_only INTEGER NOT NULL DEFAULT 1, show_initials_only INTEGER NOT NULL DEFAULT 0,
+    notify_proposals INTEGER NOT NULL DEFAULT 1, notify_gate INTEGER NOT NULL DEFAULT 1, quiet_nights INTEGER NOT NULL DEFAULT 0,
+    wipe_after_flight INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
+    CREATE TABLE login_codes (email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, sent_at INTEGER NOT NULL);
+    INSERT INTO users (id, email, created_at) VALUES ('u1', 'old@b.it', 1);`);
+  old.close();
+  const db = openDb(file);
+  assert.equal((db.prepare('SELECT locale FROM users').get() as { locale: string }).locale, 'it');
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
 });

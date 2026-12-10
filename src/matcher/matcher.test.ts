@@ -84,8 +84,10 @@ test('a third member joining cancels the pair proposal and replans for three', (
 test('seat already taken and invalid seats are rejected', () => {
   const st = newFlight(32);
   assert.equal(addPax(st, { name: 'A', seat: '3A' }), null);
-  assert.match(addPax(st, { name: 'B', seat: '3a' }) ?? '', /già registrato/);
-  assert.match(addPax(st, { name: 'C', seat: '40A' }) ?? '', /non valido/);
+  assert.equal(addPax(st, { name: 'B', seat: '3a' }), 'seat_taken');
+  assert.equal(addPax(st, { name: 'C', seat: '40A' }), 'bad_seat');
+  assert.equal(addPax(st, { name: ' ', seat: '4A' }), 'no_name');
+  assert.equal(addPax(st, { name: 'D', seat: '5A', pref: { kind: 'seat', seat: '5A' } }), 'pref_is_own');
 });
 
 test('aisle option makes C and D count as next to each other', () => {
@@ -134,9 +136,10 @@ test('boarding pass: sample BCBP string is read field by field', () => {
 });
 
 test('boarding pass: rejects junk and passes without a seat', () => {
-  assert.equal(parseBoardingPass('hello').ok, false);
+  const junk = parseBoardingPass('hello');
+  assert.ok(!junk.ok && junk.error === 'too_short');
   const noSeat = SAMPLE_PASS.slice(0, 48) + '    ' + SAMPLE_PASS.slice(52);
   const r = parseBoardingPass(noSeat);
   assert.equal(r.ok, false);
-  if (!r.ok) assert.match(r.error, /check-in/);
+  if (!r.ok) assert.equal(r.error, 'no_seat');
 });

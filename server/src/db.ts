@@ -21,6 +21,7 @@ export function openDb(path: string): DB {
       notify_gate        INTEGER NOT NULL DEFAULT 1,
       quiet_nights       INTEGER NOT NULL DEFAULT 0,
       wipe_after_flight  INTEGER NOT NULL DEFAULT 1,
+      locale             TEXT NOT NULL DEFAULT 'it',
       created_at         INTEGER NOT NULL
     );
 
@@ -30,7 +31,8 @@ export function openDb(path: string): DB {
       code_hash  TEXT NOT NULL,
       expires_at INTEGER NOT NULL,
       attempts   INTEGER NOT NULL DEFAULT 0,
-      sent_at    INTEGER NOT NULL
+      sent_at    INTEGER NOT NULL,
+      locale     TEXT NOT NULL DEFAULT 'it'
     );
 
     -- Opaque bearer tokens; only their SHA-256 is stored, so a leaked database cannot be replayed.
@@ -50,5 +52,13 @@ export function openDb(path: string): DB {
     );
     CREATE INDEX IF NOT EXISTS send_log_key ON send_log(key, at);
   `);
+  // Columns added after the first version: bring databases created earlier up to date.
+  addColumn(db, 'users', 'locale', "TEXT NOT NULL DEFAULT 'it'");
+  addColumn(db, 'login_codes', 'locale', "TEXT NOT NULL DEFAULT 'it'");
   return db;
+}
+
+function addColumn(db: DB, table: string, column: string, type: string) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 }

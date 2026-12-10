@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeE
 import { Hono, type Context } from 'hono';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { DB } from './db.ts';
-import type { Mailer } from './mailer.ts';
+import { isLocale, type Locale, type Mailer } from './mailer.ts';
 
 /**
  * Sign-up and sign-in are one flow: the user types an email, receives a 6-digit code,
@@ -34,6 +34,8 @@ export interface User {
   id: string;
   email: string;
   displayName: string | null;
+  /** Language for emails and notifications. */
+  locale: Locale;
   createdAt: number;
   settings: {
     seatPref: SeatPref;
@@ -65,6 +67,7 @@ function toUser(r: Row): User {
     id: String(r.id),
     email: String(r.email),
     displayName: r.display_name === null ? null : String(r.display_name),
+    locale: isLocale(r.locale) ? r.locale : 'it',
     createdAt: Number(r.created_at),
     settings: {
       seatPref: String(r.seat_pref) as SeatPref,
@@ -116,7 +119,10 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
 
   /** Step 1: send a code. Same answer whether or not the account exists, so emails can't be probed. */
   app.post('/auth/start', async (c) => {
-    const email = normEmail((await body(c)).email);
+    const b = await body(c);
+    const email = normEmail(b.email);
+    // The app sends its current language; the email is written in it.
+    const locale: Locale = isLocale(b.locale) ? b.locale : 'it';
     if (!email) return fail(c, 400, 'invalid_email', 'Scrivi un indirizzo email valido.');
     const t = now();
     const ip = ipOf(c);
@@ -134,14 +140,14 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
 
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     try {
-      await mailer(email, code);
+      await mailer(email, code, locale);
     } catch (err) {
       console.error(err);
       return fail(c, 502, 'mail_failed', 'Non riusciamo a inviare l’email in questo momento. Riprova tra poco.');
     }
-    db.prepare(`INSERT INTO login_codes (email, code_hash, expires_at, attempts, sent_at) VALUES (?, ?, ?, 0, ?)
-                ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, sent_at = excluded.sent_at`)
-      .run(email, codeHash(email, code), t + CODE_TTL_MS, t);
+    db.prepare(`INSERT INTO login_codes (email, code_hash, expires_at, attempts, sent_at, locale) VALUES (?, ?, ?, 0, ?, ?)
+                ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, sent_at = excluded.sent_at, locale = excluded.locale`)
+      .run(email, codeHash(email, code), t + CODE_TTL_MS, t, locale);
     db.prepare('INSERT INTO send_log (key, at) VALUES (?, ?), (?, ?)').run(`e:${email}`, t, `i:${ip}`, t);
     return c.json({ ok: true, expiresIn: CODE_TTL_MS / 1000, resendAfter: RESEND_AFTER_MS / 1000 });
   });
@@ -155,7 +161,7 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     if (!/^\d{6}$/.test(code)) return fail(c, 400, 'invalid_code', 'Il codice ha 6 cifre.');
     const t = now();
 
-    const row = db.prepare('SELECT code_hash, expires_at, attempts FROM login_codes WHERE email = ?').get(email) as Row | undefined;
+    const row = db.prepare('SELECT code_hash, expires_at, attempts, locale FROM login_codes WHERE email = ?').get(email) as Row | undefined;
     if (!row || Number(row.expires_at) < t) return fail(c, 400, 'code_expired', 'Il codice è scaduto o non è mai stato richiesto. Chiedine uno nuovo.');
     if (Number(row.attempts) >= MAX_ATTEMPTS) {
       db.prepare('DELETE FROM login_codes WHERE email = ?').run(email);
@@ -176,7 +182,8 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     let userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as Row | undefined;
     const isNew = !userRow;
     if (!userRow) {
-      db.prepare('INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)').run(randomUUID(), email, t);
+      // A new account starts in the language the app was using when it signed up.
+      db.prepare('INSERT INTO users (id, email, locale, created_at) VALUES (?, ?, ?, ?)').run(randomUUID(), email, isLocale(row.locale) ? row.locale : 'it', t);
       userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as Row;
     }
     const token = randomBytes(32).toString('base64url');
@@ -217,6 +224,10 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
           return fail(c, 400, 'invalid_field', 'Il nome deve avere da 1 a 40 caratteri.', { field: k });
         sets.push('display_name = ?');
         vals.push(v === null ? null : v.trim());
+      } else if (k === 'locale') {
+        if (!isLocale(v)) return fail(c, 400, 'invalid_field', 'Lingua non supportata.', { field: k });
+        sets.push('locale = ?');
+        vals.push(v);
       } else if (k === 'seatPref') {
         if (!SEAT_PREFS.includes(v as SeatPref)) return fail(c, 400, 'invalid_field', 'Preferenza di posto non valida.', { field: k });
         sets.push('seat_pref = ?');

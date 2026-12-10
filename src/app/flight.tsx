@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { Switch, Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
+import { useI18n } from '@/i18n';
 import { typeOf } from '@/matcher/matcher';
-import { useApp } from '@/state/AppState';
+import { useApp, type JoinFlightError } from '@/state/AppState';
 import { BackButton, Button, C, Chip, Screen, Title, s } from '@/ui/kit';
 
-const fmtDate = (d: Date) => d.toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
+const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
 
 export default function Flight() {
+  const { t, locale } = useI18n();
   const { pass, flight, settings, updateSettings, joinFlight } = useApp();
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState<JoinFlightError | null>(null);
   if (!pass) return <Redirect href="/scan" />;
 
   const go = (next: '/companion' | '/') => {
@@ -18,17 +20,19 @@ export default function Flight() {
     router.replace(next);
   };
 
+  const date = pass.date.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' });
   const fields: [string, string][] = [
-    ['Passeggero', pass.displayName], ['Volo', pass.flight], ['Data', fmtDate(pass.date)], ['Prenotazione', pass.pnr],
+    [t('flight.passenger'), pass.displayName], [t('flight.flight'), pass.flight], [t('flight.date'), date], [t('flight.booking'), pass.pnr],
   ];
+  const count = flight.pax.length;
 
   return (
     <Screen>
       <View style={s.row}>
         <BackButton />
-        <Chip label="✓ Carta letta e verificata" color={C.green} bg={C.greenSoft} />
+        <Chip label={t('flight.verified')} color={C.green} bg={C.greenSoft} />
       </View>
-      <Title>Questo è il tuo volo?</Title>
+      <Title>{t('flight.title')}</Title>
       <View style={{ borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: '#e3e8f0' }}>
         <View style={[s.row, { backgroundColor: C.blue, padding: 18, justifyContent: 'space-between' }]}>
           <Text style={{ color: C.white, fontSize: 36, fontWeight: '800' }}>{pass.from}</Text>
@@ -45,27 +49,27 @@ export default function Flight() {
         </View>
         <View style={[s.row, { borderTopWidth: 2, borderStyle: 'dashed', borderColor: C.line, padding: 16, justifyContent: 'space-between' }]}>
           <View>
-            <Text style={s.label}>Posto</Text>
+            <Text style={s.label}>{t('flight.seat')}</Text>
             <Text style={{ fontSize: 32, fontWeight: '800', color: C.ink }}>{pass.seat}</Text>
           </View>
-          <Chip label={`${typeOf(pass.seat)[0].toUpperCase()}${typeOf(pass.seat).slice(1)} · fila ${parseInt(pass.seat, 10)}`} />
+          <Chip label={t('flight.seatChip', { type: cap(t(`seat.${typeOf(pass.seat)}`)), row: parseInt(pass.seat, 10) })} />
         </View>
       </View>
 
       <View style={[s.row, { backgroundColor: C.panel, borderRadius: 14, padding: 14 }]}>
-        <Text style={{ fontSize: 28, fontWeight: '800', color: C.blue }}>{flight.pax.length}</Text>
-        <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, color: C.ink }}>passeggeri di questo volo usano già l’app (volo simulato).</Text>
+        <Text style={{ fontSize: 28, fontWeight: '800', color: C.blue }}>{count}</Text>
+        <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, color: C.ink }}>{t('flight.users', { count })}</Text>
       </View>
 
       <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, color: C.ink }}><Text style={{ fontWeight: '700' }}>Posso cedere il mio posto</Text> se serve ad altri per sedersi vicini. Ti chiederemo sempre conferma.</Text>
-        <Switch accessibilityLabel="Posso cedere il mio posto" value={settings.willing} onValueChange={(v) => updateSettings({ willing: v })} trackColor={{ true: C.blue }} />
+        <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, color: C.ink }}><Text style={{ fontWeight: '700' }}>{t('flight.willingTitle')}</Text>{t('flight.willingBody')}</Text>
+        <Switch accessibilityLabel={t('flight.willingTitle')} value={settings.willing} onValueChange={(v) => updateSettings({ willing: v })} trackColor={{ true: C.blue }} />
       </View>
 
-      {err ? <Text style={{ color: '#c2321b', fontWeight: '600' }}>{err}</Text> : null}
+      {err ? <Text accessibilityLiveRegion="polite" style={{ color: '#c2321b', fontWeight: '600' }}>{t(`flight.errors.${err}`)}</Text> : null}
       <View style={{ marginTop: 'auto', gap: 8 }}>
-        <Button label="Con chi viaggi?" onPress={() => go('/companion')} />
-        <Button label="Viaggio da solo" variant="ghost" onPress={() => go('/')} />
+        <Button label={t('home.whoWith')} onPress={() => go('/companion')} />
+        <Button label={t('flight.solo')} variant="ghost" onPress={() => go('/')} />
       </View>
     </Screen>
   );

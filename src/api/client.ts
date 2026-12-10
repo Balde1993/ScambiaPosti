@@ -6,6 +6,8 @@ export interface User {
   id: string;
   email: string;
   displayName: string | null;
+  /** Language of emails and notifications: kept in step with the app's language. */
+  locale: 'it' | 'en';
   createdAt: number;
   settings: {
     seatPref: 'finestrino' | 'corridoio' | 'indifferente';
@@ -74,10 +76,10 @@ async function request<T>(method: string, path: string, opts: { body?: unknown; 
 }
 
 export const api = {
-  startLogin: (email: string) => request<{ ok: true; expiresIn: number; resendAfter: number }>('POST', '/auth/start', { body: { email } }),
+  startLogin: (email: string, locale: User['locale']) => request<{ ok: true; expiresIn: number; resendAfter: number }>('POST', '/auth/start', { body: { email, locale } }),
   verifyLogin: (email: string, code: string) => request<{ token: string; user: User; isNew: boolean }>('POST', '/auth/verify', { body: { email, code } }),
   me: (token: string) => request<{ user: User }>('GET', '/me', { token }),
-  updateMe: (token: string, patch: Partial<UserSettings> & { displayName?: string | null }) => request<{ user: User }>('PATCH', '/me', { token, body: patch }),
+  updateMe: (token: string, patch: Partial<UserSettings> & { displayName?: string | null; locale?: User['locale'] }) => request<{ user: User }>('PATCH', '/me', { token, body: patch }),
   logout: (token: string) => request<{ ok: true }>('POST', '/auth/logout', { token }),
   deleteAccount: (token: string) => request<{ ok: true }>('DELETE', '/me', { token }),
 };

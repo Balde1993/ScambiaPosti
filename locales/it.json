@@ -1,0 +1,9 @@
+{
+  "ios": {
+    "CFBundleDisplayName": "Scambiaposti",
+    "NSCameraUsageDescription": "Scambiaposti usa la fotocamera per leggere il codice della tua carta d'imbarco."
+  },
+  "android": {
+    "app_name": "Scambiaposti"
+  }
+}

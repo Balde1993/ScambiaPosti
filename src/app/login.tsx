@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { ApiError } from '@/api/client';
+import { errorText, useI18n } from '@/i18n';
 import { useApp } from '@/state/AppState';
 import { Button, C, P, Screen, s } from '@/ui/kit';
 
@@ -10,6 +11,7 @@ import { Button, C, P, Screen, s } from '@/ui/kit';
  * The first successful code creates the account on the server.
  */
 export default function Login() {
+  const { t } = useI18n();
   const { startLogin, verifyLogin } = useApp();
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [email, setEmail] = useState('');
@@ -25,11 +27,11 @@ export default function Login() {
     return () => clearTimeout(id);
   }, [wait]);
 
-  const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Qualcosa è andato storto. Riprova.');
+  const message = (e: unknown) => errorText(t, e);
 
   const sendCode = async () => {
     const e = email.trim();
-    if (!/^\S+@\S+\.\S+$/.test(e)) return setErr('Scrivi un indirizzo email valido.');
+    if (!/^\S+@\S+\.\S+$/.test(e)) return setErr(t('errors.invalid_email'));
     setErr('');
     setBusy(true);
     try {
@@ -49,7 +51,7 @@ export default function Login() {
   };
 
   const verify = async () => {
-    if (!/^\d{6}$/.test(code)) return setErr('Il codice ha 6 cifre.');
+    if (!/^\d{6}$/.test(code)) return setErr(t('errors.invalid_code'));
     setErr('');
     setBusy(true);
     try {
@@ -72,34 +74,34 @@ export default function Login() {
           </View>
           <Text style={{ color: C.white, fontSize: 22, fontWeight: '800' }}>Scambiaposti</Text>
         </View>
-        <Text accessibilityRole="header" style={{ color: C.white, fontSize: 36, lineHeight: 39, fontWeight: '800' }}>Viaggia vicino a chi conta, senza pagare il posto</Text>
+        <Text accessibilityRole="header" style={{ color: C.white, fontSize: 36, lineHeight: 39, fontWeight: '800' }}>{t('login.tagline')}</Text>
       </View>
       <View style={{ flex: 1, backgroundColor: C.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, gap: 12 }}>
         {step === 'email' ? (
           <>
-            <Text nativeID="emailLabel" style={{ fontWeight: '600', fontSize: 15, color: C.ink }}>Email</Text>
-            <TextInput accessibilityLabelledBy="emailLabel" value={email} onChangeText={setEmail} placeholder="nome@esempio.it" placeholderTextColor="#8a97a8"
+            <Text nativeID="emailLabel" style={{ fontWeight: '600', fontSize: 15, color: C.ink }}>{t('login.emailLabel')}</Text>
+            <TextInput accessibilityLabelledBy="emailLabel" value={email} onChangeText={setEmail} placeholder={t('login.emailPlaceholder')} placeholderTextColor="#8a97a8"
               keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" returnKeyType="next" onSubmitEditing={sendCode}
               editable={!busy}
               style={{ minHeight: 52, borderWidth: 1, borderColor: '#c3cddb', borderRadius: 12, paddingHorizontal: 14, fontSize: 17, color: C.ink }} />
             {err ? <Text accessibilityLiveRegion="polite" style={{ color: '#c2321b', fontWeight: '600' }}>{err}</Text> : null}
-            <Button label="Ricevi il codice" busy={busy} onPress={sendCode} />
-            <P style={{ fontSize: 13, lineHeight: 19, color: C.mute }}>Niente password: ti mandiamo un codice di 6 cifre. Se è la prima volta, l’account si crea da solo.</P>
+            <Button label={t('login.sendCode')} busy={busy} onPress={sendCode} />
+            <P style={{ fontSize: 13, lineHeight: 19, color: C.mute }}>{t('login.noPassword')}</P>
           </>
         ) : (
           <>
-            <Text accessibilityRole="header" style={{ fontSize: 26, fontWeight: '800', color: C.ink }}>Inserisci il codice</Text>
-            <P>L’abbiamo inviato a <Text style={{ fontWeight: '700' }}>{email.trim()}</Text>. Scade tra 10 minuti.</P>
-            <TextInput accessibilityLabel="Codice di 6 cifre" value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
+            <Text accessibilityRole="header" style={{ fontSize: 26, fontWeight: '800', color: C.ink }}>{t('login.codeTitle')}</Text>
+            <P>{t('login.sentTo')} <Text style={{ fontWeight: '700' }}>{email.trim()}</Text>. {t('login.expires')}</P>
+            <TextInput accessibilityLabel={t('login.codeLabel')} value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
               keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" maxLength={6} autoFocus editable={!busy}
               style={{ minHeight: 60, borderWidth: 2, borderColor: C.blue, borderRadius: 12, fontSize: 30, letterSpacing: 12, textAlign: 'center', fontWeight: '700', color: C.ink }} />
             {err ? <Text accessibilityLiveRegion="polite" style={{ color: '#c2321b', fontWeight: '600' }}>{err}</Text> : null}
-            <Button label="Accedi" busy={busy} onPress={verify} />
-            <Button label={wait > 0 ? `Nuovo codice tra ${wait} s` : 'Invia un nuovo codice'} variant="ghost" disabled={wait > 0 || busy} onPress={sendCode} />
-            <Button label="Cambia email" variant="ghost" disabled={busy} onPress={() => { setStep('email'); setCode(''); setErr(''); }} />
+            <Button label={t('login.signIn')} busy={busy} onPress={verify} />
+            <Button label={wait > 0 ? t('login.resendIn', { count: wait }) : t('login.resend')} variant="ghost" disabled={wait > 0 || busy} onPress={sendCode} />
+            <Button label={t('login.changeEmail')} variant="ghost" disabled={busy} onPress={() => { setStep('email'); setCode(''); setErr(''); }} />
           </>
         )}
-        <P style={{ marginTop: 'auto', fontSize: 13, lineHeight: 19, color: C.mute, textAlign: 'center' }}>Nome e posto servono solo per il volo che aggiungi e si cancellano dopo l’atterraggio.</P>
+        <P style={{ marginTop: 'auto', fontSize: 13, lineHeight: 19, color: C.mute, textAlign: 'center' }}>{t('login.footer')}</P>
       </View>
     </Screen>
   );

@@ -32,14 +32,16 @@ export interface BoardingPass {
   sequence: string;
 }
 
-export type ParseResult = { ok: true; pass: BoardingPass } | { ok: false; error: string };
+/** Why a code could not be read; the app turns it into text in the user's language. */
+export type ParseError = 'too_short' | 'bad_format' | 'bad_airports' | 'bad_date' | 'no_seat';
+export type ParseResult = { ok: true; pass: BoardingPass } | { ok: false; error: ParseError };
 
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1).toLowerCase() : s);
 
 export function parseBoardingPass(raw: string, today: Date = new Date()): ParseResult {
   const s = raw.replace(/\r?\n/g, '');
-  if (s.length < 58) return { ok: false, error: 'Codice troppo corto: non sembra una carta d’imbarco.' };
-  if (s[0] !== 'M') return { ok: false, error: 'Formato non riconosciuto: la carta d’imbarco deve iniziare con "M".' };
+  if (s.length < 58) return { ok: false, error: 'too_short' };
+  if (s[0] !== 'M') return { ok: false, error: 'bad_format' };
 
   const name = s.slice(2, 22).trim();
   const [surnameRaw, firstRaw = ''] = name.split('/');
@@ -53,11 +55,11 @@ export function parseBoardingPass(raw: string, today: Date = new Date()): ParseR
   const seatMatch = /^0*(\d{1,3})([A-Z])$/.exec(seatRaw);
 
   if (!/^[A-Z]{3}$/.test(s.slice(30, 33)) || !/^[A-Z]{3}$/.test(s.slice(33, 36)))
-    return { ok: false, error: 'Aeroporti non leggibili nel codice.' };
+    return { ok: false, error: 'bad_airports' };
   if (!Number.isFinite(dayOfYear) || dayOfYear < 1 || dayOfYear > 366)
-    return { ok: false, error: 'Data del volo non leggibile nel codice.' };
+    return { ok: false, error: 'bad_date' };
   if (!seatMatch)
-    return { ok: false, error: 'Nessun posto assegnato: fai il check-in e scansiona la nuova carta.' };
+    return { ok: false, error: 'no_seat' };
 
   const year = today.getFullYear();
   const at = (y: number) => new Date(y, 0, dayOfYear);

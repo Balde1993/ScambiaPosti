@@ -1,10 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { addPax, byId, proposalFor, respond, runMatcher, setOpt, type FlightState, type Passenger, type Proposal } from '@/matcher/matcher';
+import { addPax, byId, proposalFor, respond, runMatcher, setOpt, type FlightState, type JoinError, type Passenger, type Proposal } from '@/matcher/matcher';
 import type { BoardingPass } from '@/matcher/bcbp';
 import { api, ApiError, clearToken, loadToken, saveToken, type User, type UserSettings } from '@/api/client';
+import { useI18n } from '@/i18n';
 import { createDemoFlight } from './demoFlight';
 
 export type SeatPref = UserSettings['seatPref'];
+export type JoinFlightError = JoinError | 'no_pass';
 type Settings = UserSettings;
 
 const DEFAULT_SETTINGS: Settings = {
@@ -34,8 +36,8 @@ interface AppState {
   /** Deletes the account on the server. Throws ApiError. */
   deleteAccount: () => Promise<void>;
   setPass: (p: BoardingPass) => void;
-  /** Register me on the flight with the seat from my boarding pass. Returns an error message or null. */
-  joinFlight: () => string | null;
+  /** Register me on the flight with the seat from my boarding pass. Returns an error code or null. */
+  joinFlight: () => JoinFlightError | null;
   chooseCompanion: (target: { paxId: number } | { seat: string }) => void;
   /** Simulates the other passenger answering a proposal. */
   answerFor: (proposalId: number, paxId: number, yes: boolean) => void;
@@ -55,6 +57,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [version, setVersion] = useState(0);
   const bump = useCallback(() => setVersion((v) => v + 1), []);
   const settings = user?.settings ?? DEFAULT_SETTINGS;
+  const { lang } = useI18n();
+
+  // The server writes emails (and later notifications) in the user's language: keep it in step with the app.
+  useEffect(() => {
+    if (!token || !user || user.locale === lang) return;
+    api.updateMe(token, { locale: lang }).then(({ user: u }) => setUser(u)).catch(() => {});
+  }, [token, user, lang]);
 
   // Restore the saved session. A 401 means it expired or the account is gone; a network error
   // keeps the token so the user stays signed in when the server is briefly down.
@@ -87,9 +96,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [bump]);
 
   const startLogin = useCallback(async (email: string) => {
-    const r = await api.startLogin(email);
+    const r = await api.startLogin(email, lang);
     return { resendAfter: r.resendAfter };
-  }, []);
+  }, [lang]);
 
   const verifyLogin = useCallback(async (email: string, code: string) => {
     const r = await api.verifyLogin(email, code);
@@ -123,9 +132,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const setPass = useCallback((p: BoardingPass) => setPassState(p), []);
 
-  const joinFlight = useCallback((): string | null => {
+  const joinFlight = useCallback((): JoinFlightError | null => {
     const st = flight;
-    if (!pass) return 'Scansiona prima la carta d’imbarco.';
+    if (!pass) return 'no_pass';
     const existing = meId !== null ? byId(st, meId) : undefined;
     if (existing) return null;
     if (st.opts.strict !== settings.sameTypeOnly) setOpt(st, 'strict', settings.sameTypeOnly);

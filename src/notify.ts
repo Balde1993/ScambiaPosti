@@ -18,12 +18,12 @@ export async function getPermission(): Promise<PermissionResult> {
 }
 
 /** Shows the system prompt. On iOS it appears only once: after a refusal, only Settings can change it. */
-export async function requestPermission(): Promise<PermissionResult> {
+export async function requestPermission(channelName: string): Promise<PermissionResult> {
   if (Platform.OS === 'android') {
     // Android 13+ shows the prompt only once a channel exists.
     // AndroidImportance is an enum declared in a .d.ts re-export the import plugin cannot follow.
     // eslint-disable-next-line import/namespace
-    await Notifications.setNotificationChannelAsync('default', { name: 'Scambi di posto', importance: Notifications.AndroidImportance.HIGH });
+    await Notifications.setNotificationChannelAsync('default', { name: channelName, importance: Notifications.AndroidImportance.HIGH });
   }
   const p = await Notifications.requestPermissionsAsync();
   return p.granted ? 'granted' : p.status === 'denied' ? 'denied' : 'undetermined';

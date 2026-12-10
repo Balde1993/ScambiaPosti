@@ -8,7 +8,14 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "CFBundleAllowMixedLocalizations": true
+      }
+    },
+    "locales": {
+      "it": "./locales/it.json",
+      "en": "./locales/en.json"
     },
     "android": {
       "adaptiveIcon": {
@@ -27,7 +34,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Scambiaposti usa la fotocamera per leggere il codice della tua carta d'imbarco.",
+          "cameraPermission": "Scambiaposti uses the camera to read the barcode on your boarding pass.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
@@ -38,7 +45,13 @@
           "color": "#1747c9"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-localization",
+        {
+          "supportedLocales": ["it", "en"]
+        }
+      ]
     ]
   }
 }

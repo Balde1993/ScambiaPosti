@@ -2,14 +2,17 @@ import { useCallback, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { router, useFocusEffect } from 'expo-router';
-import { parseBoardingPass, SAMPLE_PASS } from '@/matcher/bcbp';
+import { useI18n } from '@/i18n';
+import { parseBoardingPass, SAMPLE_PASS, type ParseError } from '@/matcher/bcbp';
 import { useApp } from '@/state/AppState';
 import { BackButton, Button, C, Screen, s } from '@/ui/kit';
 
 export default function Scan() {
+  const { t } = useI18n();
   const { setPass } = useApp();
   const [permission, requestPermission] = useCameraPermissions();
-  const [error, setError] = useState('');
+  // Kept as a code, so the text follows a language change.
+  const [error, setError] = useState<ParseError | null>(null);
   const handled = useRef(false);
   // Only one camera preview may be active: unmount it when this screen is not on top.
   const [focused, setFocused] = useState(false);
@@ -39,10 +42,10 @@ export default function Scan() {
     <Screen bg={C.night}>
       <View style={s.row}>
         <BackButton light />
-        <Text style={{ color: C.white, fontWeight: '600', fontSize: 16 }}>Carta d’imbarco</Text>
+        <Text style={{ color: C.white, fontWeight: '600', fontSize: 16 }}>{t('scan.header')}</Text>
       </View>
-      <Text accessibilityRole="header" style={{ color: C.white, fontSize: 32, lineHeight: 36, fontWeight: '800' }}>Inquadra il codice a barre</Text>
-      <Text style={{ color: '#b8c4d6', fontSize: 16, lineHeight: 23 }}>Funziona con la carta stampata, sullo schermo o nel wallet: legge i codici PDF417, Aztec e QR.</Text>
+      <Text accessibilityRole="header" style={{ color: C.white, fontSize: 32, lineHeight: 36, fontWeight: '800' }}>{t('scan.title')}</Text>
+      <Text style={{ color: '#b8c4d6', fontSize: 16, lineHeight: 23 }}>{t('scan.intro')}</Text>
 
       <View style={{ height: 330, borderRadius: 22, overflow: 'hidden', backgroundColor: '#1a2436', alignItems: 'center', justifyContent: 'center' }}>
         {!permission ? null : permission.granted ? (
@@ -53,9 +56,9 @@ export default function Scan() {
         ) : (
           <View style={{ padding: 24, gap: 12, alignItems: 'stretch', width: '100%' }}>
             <Text style={{ color: C.white, fontSize: 16, lineHeight: 23, textAlign: 'center' }}>
-              {permission.canAskAgain ? 'Per leggere il codice serve la fotocamera.' : 'Fotocamera non autorizzata. Attivala dalle Impostazioni, oppure usa la carta di esempio.'}
+              {permission.canAskAgain ? t('scan.needCamera') : t('scan.cameraDenied')}
             </Text>
-            {permission.canAskAgain ? <Button label="Consenti la fotocamera" onPress={requestPermission} /> : null}
+            {permission.canAskAgain ? <Button label={t('scan.allowCamera')} onPress={requestPermission} /> : null}
           </View>
         )}
         {permission?.granted ? (
@@ -63,11 +66,11 @@ export default function Scan() {
         ) : null}
       </View>
 
-      {error ? <Text accessibilityLiveRegion="polite" style={{ color: '#ff9b88', fontSize: 15, fontWeight: '600' }}>{error}</Text> : null}
+      {error ? <Text accessibilityLiveRegion="polite" style={{ color: '#ff9b88', fontSize: 15, fontWeight: '600' }}>{t(`scan.errors.${error}`)}</Text> : null}
 
       <View style={{ marginTop: 'auto', gap: 8 }}>
-        <Button label="Usa una carta di esempio" variant="outline" style={{ borderColor: 'rgba(255,255,255,0.35)' }} onPress={() => accept(SAMPLE_PASS)} />
-        <Text style={{ color: '#b8c4d6', fontSize: 13, textAlign: 'center' }}>Esempio: Marta Rossi, XY 2381 Roma → Barcellona, posto 14C</Text>
+        <Button label={t('scan.useSample')} variant="outline" style={{ borderColor: 'rgba(255,255,255,0.35)' }} onPress={() => accept(SAMPLE_PASS)} />
+        <Text style={{ color: '#b8c4d6', fontSize: 13, textAlign: 'center' }}>{t('scan.sampleNote')}</Text>
       </View>
     </Screen>
   );

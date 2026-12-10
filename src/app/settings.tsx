@@ -1,5 +1,6 @@
 import { Switch, Text, View } from 'react-native';
 import Constants from 'expo-constants';
+import { LANG_NAMES, useI18n, type LangPref } from '@/i18n';
 import { useApp } from '@/state/AppState';
 import { BackButton, C, Screen, Segmented, Title, s } from '@/ui/kit';
 
@@ -31,6 +32,7 @@ function Info({ title, value, last }: { title: string; value: string; last?: boo
 }
 
 export default function SettingsScreen() {
+  const { t, pref, setPref, systemLang } = useI18n();
   const { me, settings, updateSettings } = useApp();
   const shown = me ? (settings.showInitialsOnly ? me.name.split(' ').map((w) => w[0]).join('.') + '.' : me.name) : 'Marta R.';
 
@@ -38,29 +40,35 @@ export default function SettingsScreen() {
     <Screen bg={C.panel}>
       <View style={s.row}>
         <BackButton />
-        <Title style={{ fontSize: 30 }}>Impostazioni</Title>
+        <Title style={{ fontSize: 30 }}>{t('settings.title')}</Title>
       </View>
 
-      <Section title="Notifiche">
-        <Row title="Proposte di scambio" body="Quando qualcuno ti chiede il posto" value={settings.notifyProposals} onChange={(v) => updateSettings({ notifyProposals: v })} />
-        <Row title="Promemoria al gate" body="Il posto dove sederti, all’apertura" value={settings.notifyGate} onChange={(v) => updateSettings({ notifyGate: v })} />
-        <Row title="Non disturbare di notte" body="Dalle 23:00 alle 07:00" value={settings.quietNights} onChange={(v) => updateSettings({ quietNights: v })} last />
+      <Section title={t('settings.notifications')}>
+        <Row title={t('settings.proposalsTitle')} body={t('settings.proposalsBody')} value={settings.notifyProposals} onChange={(v) => updateSettings({ notifyProposals: v })} />
+        <Row title={t('settings.gateTitle')} body={t('settings.gateBody')} value={settings.notifyGate} onChange={(v) => updateSettings({ notifyGate: v })} />
+        <Row title={t('settings.quietTitle')} body={t('settings.quietBody')} value={settings.quietNights} onChange={(v) => updateSettings({ quietNights: v })} last />
       </Section>
 
-      <Section title="Privacy">
+      <Section title={t('settings.privacy')}>
         <View style={{ paddingVertical: 12, gap: 8 }}>
-          <Text style={{ fontSize: 16, color: C.ink }}>Come ti vedono gli altri passeggeri</Text>
-          <Segmented<'name' | 'initials'> label="Come ti vedono gli altri passeggeri" value={settings.showInitialsOnly ? 'initials' : 'name'}
+          <Text style={{ fontSize: 16, color: C.ink }}>{t('settings.howOthersSee')}</Text>
+          <Segmented<'name' | 'initials'> label={t('settings.howOthersSee')} value={settings.showInitialsOnly ? 'initials' : 'name'}
             onChange={(v) => updateSettings({ showInitialsOnly: v === 'initials' })}
-            options={[{ id: 'name', label: 'Nome e iniziale' }, { id: 'initials', label: 'Solo iniziali' }]} />
-          <Text style={s.label}>Gli altri vedranno: {shown}{me ? ` · posto ${me.seat}` : ''}</Text>
+            options={[{ id: 'name', label: t('settings.nameAndInitial') }, { id: 'initials', label: t('settings.initialsOnly') }]} />
+          <Text style={s.label}>{t('settings.othersWillSee', { name: shown })}{me ? t('profile.seatSuffix', { seat: me.seat }) : ''}</Text>
         </View>
-        <Info title="Chi può trovarti per nome" value="Il tuo volo" last />
+        <Info title={t('settings.whoCanFind')} value={t('settings.yourFlight')} last />
       </Section>
 
-      <Section title="Generale">
-        <Info title="Lingua" value="Italiano" />
-        <Info title="Versione" value={`${Constants.expoConfig?.version ?? '–'} (prototipo)`} last />
+      <Section title={t('settings.general')}>
+        <View style={{ paddingVertical: 12, gap: 8, borderBottomWidth: 1, borderColor: '#e6ebf2' }}>
+          <Text style={{ fontSize: 16, color: C.ink }}>{t('settings.language')}</Text>
+          {/* Language names are written in their own language, so anyone can find theirs. */}
+          <Segmented<LangPref> label={t('settings.language')} value={pref} onChange={setPref}
+            options={[{ id: 'system', label: t('settings.languagePhone') }, { id: 'it', label: LANG_NAMES.it }, { id: 'en', label: LANG_NAMES.en }]} />
+          <Text style={s.label}>{t('settings.languageNote', { name: LANG_NAMES[systemLang] })}</Text>
+        </View>
+        <Info title={t('settings.version')} value={`${Constants.expoConfig?.version ?? '–'} ${t('settings.prototype')}`} last />
       </Section>
     </Screen>
   );

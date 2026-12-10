@@ -1,5 +1,6 @@
 /**
  * Seat-swap matcher. Pure logic, no React Native imports, so it runs under `node --test`.
+ * Errors are returned as codes for the app to translate; the event log stays in Italian (debug only).
  * Ported from the browser simulator: same rules, same costs.
  */
 
@@ -42,10 +43,15 @@ export interface Group {
   t: number;
 }
 
+/** Why a group cannot be seated together; the app turns it into text in the user's language. */
+export type FailReason = 'need_aisle' | 'too_big' | 'no_block';
+/** Why a passenger could not be registered. */
+export type JoinError = 'no_name' | 'bad_seat' | 'seat_taken' | 'bad_pref' | 'pref_is_own';
+
 export interface Waiting {
   members: number[];
   anchors: string[];
-  reason: string;
+  reason: FailReason;
   ask: string[];
 }
 
@@ -218,11 +224,11 @@ export function planFor(
   lk: ReturnType<typeof locks>,
   relax: boolean,
   inG: Set<number>,
-): Plan | { fail: string } {
+): Plan | { fail: FailReason } {
   const k = g.members.length + g.anchors.length;
   const max = st.opts.aisle ? 6 : 3;
   if (k > max)
-    return { fail: `Gruppo di ${k}: ${st.opts.aisle ? 'non entra in una fila' : 'serve l’opzione «il corridoio conta come accanto»'}` };
+    return { fail: st.opts.aisle ? 'too_big' : 'need_aisle' };
   const o = occ(st);
   let best: Plan | null = null;
   for (const b of blocks(st, k)) {
@@ -269,7 +275,7 @@ export function planFor(
     const cost = (movers.length + disp.length + ask.length) * 10 + found.cost + movers.filter((id) => !mustGet(st, id).pref).length * 3;
     if (!best || cost < best.cost) best = { cost, moves, ask, block: b };
   }
-  return best ?? { fail: 'Nessun blocco fattibile: i posti vicini sono di passeggeri non iscritti, non disponibili o già impegnati in altre proposte' };
+  return best ?? { fail: 'no_block' };
 }
 
 /** Recompute proposals for every group that is not seated together yet. Runs on every change. */
@@ -317,20 +323,20 @@ export interface NewPassenger {
   willing?: boolean;
 }
 
-/** Register a passenger. Returns an error message, or null on success. */
-export function addPax(st: FlightState, d: NewPassenger, quiet = false): string | null {
+/** Register a passenger. Returns an error code, or null on success. */
+export function addPax(st: FlightState, d: NewPassenger, quiet = false): JoinError | null {
   const name = (d.name || '').trim();
   const seat = normSeat(d.seat);
-  if (!name) return 'Scrivi un nome.';
-  if (!seat || rowOf(seat) < 1 || rowOf(seat) > st.rows) return `Posto non valido: usa fila 1–${st.rows} e lettera A–F, es. 12C.`;
+  if (!name) return 'no_name';
+  if (!seat || rowOf(seat) < 1 || rowOf(seat) > st.rows) return 'bad_seat';
   const taken = occ(st).get(seat);
-  if (taken) return `Il posto ${seat} è già registrato da ${taken.name}.`;
+  if (taken) return 'seat_taken';
   let pref: Pref = null;
   if (d.pref && d.pref.kind === 'pax' && byId(st, d.pref.id)) pref = { kind: 'pax', id: d.pref.id };
   if (d.pref && d.pref.kind === 'seat') {
     const s = normSeat(d.pref.seat);
-    if (!s || rowOf(s) < 1 || rowOf(s) > st.rows) return 'Il posto preferito non è valido.';
-    if (s === seat) return 'Il posto preferito è il tuo stesso posto.';
+    if (!s || rowOf(s) < 1 || rowOf(s) > st.rows) return 'bad_pref';
+    if (s === seat) return 'pref_is_own';
     pref = { kind: 'seat', seat: s };
   }
   const p: Passenger = { id: st.nextId++, name, seat, pref, willing: d.willing !== false, declined: [], t: st.ev + st.nextId };

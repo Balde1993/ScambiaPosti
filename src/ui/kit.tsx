@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useI18n } from '@/i18n';
 
 /** Same palette as the design canvas. */
 export const C = {
@@ -62,10 +63,11 @@ const VARIANTS: Record<Variant, { bg: string; fg: string; border: string }> = {
   ghost: { bg: 'transparent', fg: C.blue, border: 'transparent' },
 };
 
-export function BackButton({ light, label = 'Indietro' }: { light?: boolean; label?: string }) {
+export function BackButton({ light, label }: { light?: boolean; label?: string }) {
   const router = useRouter();
+  const { t } = useI18n();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} hitSlop={8}
+    <Pressable accessibilityRole="button" accessibilityLabel={label ?? t('common.back')} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} hitSlop={8}
       style={[s.round, { backgroundColor: light ? 'rgba(255,255,255,0.16)' : C.field }]}>
       <Text style={{ fontSize: 22, color: light ? C.white : C.ink, marginTop: -2 }}>‹</Text>
     </Pressable>

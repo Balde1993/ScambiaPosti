@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
+import { I18nProvider } from '@/i18n';
 import { AppStateProvider } from '@/state/AppState';
 import '@/notify';
 
@@ -22,9 +23,11 @@ function useNotificationRouting() {
 export default function RootLayout() {
   useNotificationRouting();
   return (
-    <AppStateProvider>
-      <StatusBar style="auto" />
-      <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }} />
-    </AppStateProvider>
+    <I18nProvider>
+      <AppStateProvider>
+        <StatusBar style="auto" />
+        <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }} />
+      </AppStateProvider>
+    </I18nProvider>
   );
 }

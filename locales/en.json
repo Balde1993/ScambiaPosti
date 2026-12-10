@@ -1,0 +1,9 @@
+{
+  "ios": {
+    "CFBundleDisplayName": "Scambiaposti",
+    "NSCameraUsageDescription": "Scambiaposti uses the camera to read the barcode on your boarding pass."
+  },
+  "android": {
+    "app_name": "Scambiaposti"
+  }
+}
