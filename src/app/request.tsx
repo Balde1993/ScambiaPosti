@@ -1,7 +1,8 @@
+import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
-import { useI18n } from '@/i18n';
-import { byId, typeOf } from '@/matcher/matcher';
+import { typeOf } from '@shared/matcher';
+import { errorText, useI18n } from '@/i18n';
 import { notifyNow } from '@/notify';
 import { useApp } from '@/state/AppState';
 import { Button, C, Chip, P, Screen, Title, s } from '@/ui/kit';
@@ -9,34 +10,59 @@ import { Button, C, Chip, P, Screen, Title, s } from '@/ui/kit';
 const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
 
 /**
- * What the passenger who must give up a seat sees. In the prototype everyone lives on one
- * phone, so this screen answers on their behalf.
+ * A request to give up a seat. Two cases:
+ * - someone asks ME to move (real passengers): I answer for myself;
+ * - demo flight: I asked a simulated passenger, and this screen shows their view so I can answer for them.
  */
 export default function Request() {
   const { t } = useI18n();
-  const { me, flight, companion, myProposal, answerFor } = useApp();
-  if (!me || !myProposal) return <Redirect href="/waiting" />;
-  const move = myProposal.moves.find((m) => !m.ok);
-  const who = move ? byId(flight, move.id) : undefined;
-  if (!move || !who) return <Redirect href="/waiting" />;
+  const { me, flight, myProposal, myMove, paxById, answer, answerFor } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  if (!me || !flight || !myProposal) return <Redirect href="/" />;
 
-  const friend = companion?.name.split(' ')[0] ?? t('request.theirFriend');
-  const meFirst = me.name.split(' ')[0];
+  // Whose decision is shown: mine, or the first simulated passenger still to answer.
+  const botMove = myMove ? undefined : myProposal.moves.find((m) => !m.ok && paxById(m.id)?.bot);
+  const move = myMove ?? (flight.demo ? botMove : undefined);
+  const who = move ? paxById(move.id) : undefined;
+  if (!move || !who) return <Redirect href="/waiting" />;
+  const forMe = move.id === me.id;
+
+  // Who asked (the group member who already agreed) and who they want to sit with.
+  const askerId = myProposal.moves.find((m) => m.role === 'member' && m.ok)?.id ?? myProposal.members.find((id) => id !== move.id);
+  const asker = askerId !== undefined ? paxById(askerId) : undefined;
+  const friendId = myProposal.members.find((id) => id !== askerId);
+  const friend = friendId !== undefined ? paxById(friendId)?.name.split(' ')[0] : undefined;
+  const askerFirst = asker?.name.split(' ')[0] ?? '…';
+  // I'm the friend they want to sit with, asked to move next to them.
+  const imTheFriend = move.role === 'member';
+
   const rowsGained = parseInt(move.from, 10) - parseInt(move.to, 10);
   const sameType = typeOf(move.from) === typeOf(move.to);
   const othersPending = myProposal.moves.filter((m) => !m.ok && m.id !== who.id).length;
   const seatType = (seat: string) => t(`seat.${typeOf(seat)}`);
 
-  const accept = async () => {
-    answerFor(myProposal.id, who.id, true);
-    if (othersPending === 0) {
-      await notifyNow(t('request.doneTitle', { name: friend }), t('request.doneBody', { name: who.name.split(' ')[0] }), '/confirmed');
-      router.replace('/confirmed');
+  const reply = async (yes: boolean) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      if (forMe) {
+        await answer(yes);
+        router.replace('/');
+        return;
+      }
+      await answerFor(who.id, yes);
+      if (yes && othersPending === 0) {
+        await notifyNow(t('request.doneTitle', { name: friend ?? t('common.friend') }), t('request.doneBody', { name: who.name.split(' ')[0] }), '/confirmed');
+        router.replace('/confirmed');
+      } else {
+        router.replace('/waiting');
+      }
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
     }
-  };
-  const refuse = () => {
-    answerFor(myProposal.id, who.id, false);
-    router.replace('/waiting');
   };
 
   const cards = [
@@ -46,9 +72,13 @@ export default function Request() {
 
   return (
     <Screen>
-      <Chip label={t('request.viewOf', { name: who.name, seat: move.from })} color="#6b3fd6" bg="#f1ebff" />
+      {forMe ? null : <Chip label={t('request.viewOf', { name: who.name, seat: move.from })} color="#6b3fd6" bg="#f1ebff" />}
       <Title style={{ fontSize: 36, lineHeight: 39 }}>{t('request.title')}</Title>
-      <P style={{ fontSize: 17, lineHeight: 25 }}>{t('request.body', { me: meFirst, friend, seat: move.from })}</P>
+      <P style={{ fontSize: 17, lineHeight: 25 }}>
+        {imTheFriend
+          ? t('request.bodyMember', { me: askerFirst, seat: move.from })
+          : t('request.body', { me: askerFirst, friend: friend ?? t('request.theirFriend'), seat: move.from })}
+      </P>
 
       <View style={[s.row, { gap: 8 }]}>
         {cards.map(({ label, seat, hot }) => (
@@ -70,9 +100,11 @@ export default function Request() {
         <Text style={{ fontSize: 16, color: C.ink }}>{t('request.bookingSame')}</Text>
       </View>
 
+      {err ? <Text accessibilityLiveRegion="polite" style={{ color: '#c2321b', fontWeight: '600' }}>{errorText(t, err)}</Text> : null}
+
       <View style={{ marginTop: 'auto', gap: 10 }}>
-        <Button label={t('request.accept', { seat: move.from })} variant="green" onPress={accept} />
-        <Button label={t('request.decline')} variant="outline" onPress={refuse} />
+        <Button label={t('request.accept', { seat: move.from })} variant="green" busy={busy} onPress={() => reply(true)} />
+        <Button label={t('request.decline')} variant="outline" disabled={busy} onPress={() => reply(false)} />
         <P style={{ fontSize: 13, lineHeight: 19, color: C.mute, textAlign: 'center' }}>{t('request.footnote')}</P>
       </View>
     </Screen>

@@ -1,6 +1,5 @@
 import { Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
-import { byId, groups, satisfied } from '@/matcher/matcher';
 import { useI18n } from '@/i18n';
 import { notifyNow } from '@/notify';
 import { useApp } from '@/state/AppState';
@@ -26,23 +25,24 @@ function Step({ state, title, sub }: { state: 'done' | 'now' | 'todo'; title: st
 
 export default function Waiting() {
   const { t } = useI18n();
-  const { me, pass, flight, companion, companionSeat, myProposal } = useApp();
-  if (!me || !pass) return <Redirect href="/" />;
+  const { me, pass, flight, companion, companionSeat, myProposal, paxById } = useApp();
+  if (!me || !pass || !flight) return <Redirect href="/" />;
   const friendSeat = companion?.seat ?? companionSeat;
   const friendName = companion?.name.split(' ')[0] ?? t('common.friend');
   if (!friendSeat) return <Redirect href="/companion" />;
 
-  const group = groups(flight).find((g) => g.members.includes(me.id));
-  const together = !!group && satisfied(flight, group);
-  const wait = group ? flight.waiting[group.key] : undefined;
+  const together = !!flight.group?.together;
+  const wait = flight.group?.waiting;
   const pending = myProposal?.moves.filter((m) => !m.ok) ?? [];
-  const asked = pending[0] ? byId(flight, pending[0].id) : undefined;
+  const asked = pending[0] ? paxById(pending[0].id) : undefined;
+  // Demo flight: the person asked is simulated, so I can give their answer from here.
+  const canSimulate = flight.demo && !!asked?.bot;
 
   const rows = [...new Set([parseInt(me.seat, 10), parseInt(friendSeat, 10)])].sort((a, b) => a - b);
   const distance = Math.abs(rows[rows.length - 1] - rows[0]);
 
   const simulateNotification = async () => {
-    if (!myProposal || !asked) return;
+    if (!myProposal || !asked || !canSimulate) return;
     await notifyNow(t('waiting.notifyTitle'), t('waiting.notifyBody', { me: me.name.split(' ')[0], from: pending[0].from, friend: friendName, to: pending[0].to }), '/request');
     router.push('/request');
   };
@@ -70,7 +70,7 @@ export default function Waiting() {
           <Step state="done" title={t('waiting.together')} />
         ) : myProposal ? (
           <>
-            <Step state="done" title={t('waiting.found')} sub={myProposal.moves.map((m) => `${byId(flight, m.id)?.name} ${m.from} → ${m.to}`).join('\n')} />
+            <Step state="done" title={t('waiting.found')} sub={myProposal.moves.map((m) => `${paxById(m.id)?.name ?? '…'} ${m.from} → ${m.to}`).join('\n')} />
             <Step state="now" title={t('waiting.waitingFor', { name: asked?.name ?? '…' })} sub={t('waiting.valid')} />
           </>
         ) : (
@@ -83,7 +83,7 @@ export default function Waiting() {
 
         <View style={{ marginTop: 'auto', gap: 8 }}>
           {together ? <Button label={t('waiting.seePass')} variant="green" onPress={() => router.push('/confirmed')} /> : null}
-          {!together && myProposal && asked ? <Button label={t('waiting.simulate', { name: asked.name.split(' ')[0] })} onPress={simulateNotification} /> : null}
+          {!together && myProposal && asked && canSimulate ? <Button label={t('waiting.simulate', { name: asked.name.split(' ')[0] })} onPress={simulateNotification} /> : null}
           {!together && !myProposal ? <Button label={t('waiting.askGate')} variant="blue" onPress={() => router.push('/gate')} /> : null}
           <Button label={t('common.backToFlights')} variant="ghost" onPress={() => router.replace('/')} />
         </View>

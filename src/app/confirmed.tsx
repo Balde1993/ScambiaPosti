@@ -8,7 +8,7 @@ import { Button, C, Card, P, Screen, s } from '@/ui/kit';
 export default function Confirmed() {
   const { t } = useI18n();
   const { me, pass, flight, companion, companionSeat } = useApp();
-  if (!me || !pass) return <Redirect href="/" />;
+  if (!me || !pass || !flight) return <Redirect href="/" />;
   const friendSeat = companion?.seat ?? companionSeat ?? me.seat;
   const friendName = companion?.name ?? t('common.friend');
   const row = parseInt(me.seat, 10);

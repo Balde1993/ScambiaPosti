@@ -15,6 +15,8 @@ export interface Passenger {
   seat: string;
   pref: Pref;
   willing: boolean;
+  /** Personal "like-for-like only": never moved from window/aisle to a middle seat. */
+  strict?: boolean;
   declined: string[];
   t: number;
 }
@@ -202,13 +204,13 @@ export function locks(st: FlightState) {
   return { seats, pax };
 }
 
-/** Cost for whoever gives up a seat; null means not allowed (strict mode downgrade). */
-function penalty(st: FlightState, from: string, to: string): number | null {
+/** Cost for whoever gives up a seat; null means not allowed (strict downgrade, flight-wide or personal). */
+function penalty(st: FlightState, from: string, to: string, personalStrict = false): number | null {
   const a = typeOf(from);
   const b = typeOf(to);
   let p = Math.abs(rowOf(from) - rowOf(to)) * 0.1;
   if (rank(b) < rank(a)) {
-    if (st.opts.strict) return null;
+    if (st.opts.strict || personalStrict) return null;
     p += 8;
   } else if (a !== b) p += 2;
   return p;
@@ -260,7 +262,7 @@ export function planFor(
       }
       freed.forEach((f, j) => {
         if (used & (1 << j)) return;
-        const p = penalty(st, disp[i].seat, f);
+        const p = penalty(st, disp[i].seat, f, !!disp[i].strict);
         if (p === null) return;
         acc.push([disp[i], f]);
         rec(i + 1, used | (1 << j), acc, cost + p);
@@ -321,6 +323,7 @@ export interface NewPassenger {
   seat: string;
   pref?: Pref;
   willing?: boolean;
+  strict?: boolean;
 }
 
 /** Register a passenger. Returns an error code, or null on success. */
@@ -339,7 +342,7 @@ export function addPax(st: FlightState, d: NewPassenger, quiet = false): JoinErr
     if (s === seat) return 'pref_is_own';
     pref = { kind: 'seat', seat: s };
   }
-  const p: Passenger = { id: st.nextId++, name, seat, pref, willing: d.willing !== false, declined: [], t: st.ev + st.nextId };
+  const p: Passenger = { id: st.nextId++, name, seat, pref, willing: d.willing !== false, strict: !!d.strict, declined: [], t: st.ev + st.nextId };
   st.pax.push(p);
   if (quiet) return null;
   const pt = !pref ? 'nessuna preferenza' : pref.kind === 'pax' ? 'vuole stare accanto a ' + mustGet(st, pref.id).name : 'vuole stare accanto al posto ' + pref.seat;

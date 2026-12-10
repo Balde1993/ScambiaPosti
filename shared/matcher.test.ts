@@ -143,3 +143,17 @@ test('boarding pass: rejects junk and passes without a seat', () => {
   assert.equal(r.ok, false);
   if (!r.ok) assert.equal(r.error, 'no_seat');
 });
+
+test('personal like-for-like: only that passenger is protected from a middle seat', () => {
+  const st = newFlight(32);
+  addPax(st, { name: 'A2', seat: '31B' });
+  addPax(st, { name: 'B', seat: '31C', strict: true });
+  addPax(st, { name: 'A', seat: '14B', pref: { kind: 'pax', id: idOf(st, 'A2') } });
+  assert.equal(st.props.length, 0, 'B (aisle) refuses a middle seat');
+
+  const st2 = newFlight(32);
+  addPax(st2, { name: 'A2', seat: '31B' });
+  addPax(st2, { name: 'B', seat: '31C' });
+  addPax(st2, { name: 'A', seat: '14B', strict: true, pref: { kind: 'pax', id: idOf(st2, 'A2') } });
+  assert.equal(st2.props.length, 1, 'the strict flag of the mover does not block the displaced passenger');
+});

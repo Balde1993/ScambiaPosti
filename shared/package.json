@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "description": "Codice condiviso tra app e server (algoritmo di matching, lettura carta d'imbarco).",
+  "type": "module"
+}

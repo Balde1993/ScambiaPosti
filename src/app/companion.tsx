@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Pressable, Share, Text, TextInput, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
-import { useI18n } from '@/i18n';
-import { normSeat, typeOf } from '@/matcher/matcher';
+import { errorText, useI18n } from '@/i18n';
+import { normSeat, typeOf } from '@shared/matcher';
 import { useApp } from '@/state/AppState';
 import { BackButton, Button, C, P, Screen, Segmented, Title, s } from '@/ui/kit';
 
@@ -16,22 +16,38 @@ export default function Companion() {
   const [q, setQ] = useState('');
   const [seat, setSeat] = useState('');
   const [err, setErr] = useState<SeatError | null>(null);
+  const [apiErr, setApiErr] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const pax = flight?.pax;
 
   const results = useMemo(() => {
     const needle = q.trim().toLowerCase();
     if (needle.length < 2) return [];
-    return flight.pax.filter((p) => p.id !== me?.id && p.name.toLowerCase().includes(needle)).slice(0, 8);
-  }, [q, flight.pax, me?.id]);
+    return (pax ?? []).filter((p) => p.id !== me?.id && p.name.toLowerCase().includes(needle)).slice(0, 8);
+  }, [q, pax, me?.id]);
 
-  if (!me || !pass) return <Redirect href="/" />;
+  if (!me || !pass || !flight) return <Redirect href="/" />;
+
+  const choose = async (target: { paxId: number } | { seat: string }) => {
+    if (busy) return;
+    setBusy(true);
+    setApiErr(null);
+    try {
+      await chooseCompanion(target);
+      router.replace('/waiting');
+    } catch (e) {
+      setApiErr(e);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const pickSeat = () => {
     const n = normSeat(seat);
     if (!n || parseInt(n, 10) > flight.rows) return setErr('invalid');
     if (n === me.seat) return setErr('own');
     const someone = flight.pax.find((p) => p.seat === n);
-    chooseCompanion(someone ? { paxId: someone.id } : { seat: n });
-    router.replace('/waiting');
+    choose(someone ? { paxId: someone.id } : { seat: n });
   };
 
   return (
@@ -41,6 +57,7 @@ export default function Companion() {
         <Text style={{ color: C.mute, fontWeight: '600', fontSize: 15 }}>{t('common.flightSeat', { flight: pass.flight, seat: me.seat })}</Text>
       </View>
       <Title>{t('companion.title')}</Title>
+      {apiErr ? <Text accessibilityLiveRegion="polite" style={{ color: '#c2321b', fontWeight: '600' }}>{errorText(t, apiErr)}</Text> : null}
       <Segmented<Tab> label={t('companion.howToSearch')} value={tab} onChange={(v) => { setTab(v); setErr(null); }}
         options={[{ id: 'name', label: t('companion.tabName') }, { id: 'seat', label: t('companion.tabSeat') }, { id: 'invite', label: t('companion.tabInvite') }]} />
 
@@ -50,7 +67,7 @@ export default function Companion() {
             style={{ minHeight: 52, borderWidth: 2, borderColor: C.blue, borderRadius: 12, paddingHorizontal: 14, fontSize: 17, color: C.ink }} />
           <Text style={s.label}>{q.trim().length < 2 ? t('companion.minChars') : t('companion.results', { count: results.length })}</Text>
           {results.map((p) => (
-            <Pressable key={p.id} accessibilityRole="button" onPress={() => { chooseCompanion({ paxId: p.id }); router.replace('/waiting'); }}
+            <Pressable key={p.id} accessibilityRole="button" onPress={() => choose({ paxId: p.id })}
               style={({ pressed }) => [s.row, { padding: 12, borderWidth: 1, borderColor: C.line, borderRadius: 14, opacity: pressed ? 0.7 : 1 }]}>
               <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ color: C.white, fontWeight: '700' }}>{p.name.split(' ').map((w) => w[0]).join('').slice(0, 2)}</Text>
@@ -78,7 +95,7 @@ export default function Companion() {
               {err === 'own' ? t('companion.ownSeat') : t('companion.seatInvalid', { rows: flight.rows })}
             </Text>
           ) : null}
-          <Button label={t('companion.findSwap')} onPress={pickSeat} />
+          <Button label={t('companion.findSwap')} busy={busy} onPress={pickSeat} />
         </View>
       ) : null}
 

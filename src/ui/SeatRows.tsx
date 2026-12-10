@@ -1,12 +1,12 @@
 import { Text, View } from 'react-native';
-import { LETTERS, type FlightState } from '@/matcher/matcher';
+import { LETTERS } from '@shared/matcher';
 import { useI18n } from '@/i18n';
 import { C } from './kit';
 
 export interface Highlight { seat: string; label: string; color: string }
 
 /** A few cabin rows (3 + aisle + 3), with registered seats shaded and highlighted seats labelled. */
-export function SeatRows({ flight, rows, highlights }: { flight: FlightState; rows: number[]; highlights: Highlight[] }) {
+export function SeatRows({ flight, rows, highlights }: { flight: { pax: { seat: string }[] }; rows: number[]; highlights: Highlight[] }) {
   const { t } = useI18n();
   const taken = new Set(flight.pax.map((p) => p.seat));
   const hl = new Map(highlights.map((h) => [h.seat, h]));

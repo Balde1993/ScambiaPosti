@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import { useI18n } from '@/i18n';
-import { groups, typeOf } from '@/matcher/matcher';
+import { typeOf } from '@shared/matcher';
 import { useApp } from '@/state/AppState';
 import { BackButton, Button, C, P, Screen, Segmented, Title, s } from '@/ui/kit';
 
@@ -17,8 +17,7 @@ export default function Gate() {
   if (!me) return <Redirect href="/" />;
 
   const friendSeat = companion?.seat ?? companionSeat ?? '';
-  const group = groups(flight).find((g) => g.members.includes(me.id));
-  const ask = (group && flight.waiting[group.key]?.ask) || [];
+  const ask = flight?.group?.waiting?.ask ?? [];
   const mine = me.seat;
   const kind = typeOf(mine);
   const kindT: Record<MsgLang, string> = {

@@ -1,24 +1,18 @@
-import { useState } from 'react';
 import { Switch, Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import { useI18n } from '@/i18n';
-import { typeOf } from '@/matcher/matcher';
-import { useApp, type JoinFlightError } from '@/state/AppState';
+import { typeOf } from '@shared/matcher';
+import { useApp } from '@/state/AppState';
 import { BackButton, Button, C, Chip, Screen, Title, s } from '@/ui/kit';
 
 const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
 
 export default function Flight() {
   const { t, locale } = useI18n();
-  const { pass, flight, settings, updateSettings, joinFlight } = useApp();
-  const [err, setErr] = useState<JoinFlightError | null>(null);
-  if (!pass) return <Redirect href="/scan" />;
-
-  const go = (next: '/companion' | '/') => {
-    const e = joinFlight();
-    if (e) return setErr(e);
-    router.replace(next);
-  };
+  const { pass, flight, settings, updateSettings } = useApp();
+  // The scan screen has already registered me on the flight.
+  if (!pass || !flight) return <Redirect href="/scan" />;
+  const go = (next: '/companion' | '/') => router.replace(next);
 
   const date = pass.date.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' });
   const fields: [string, string][] = [
@@ -60,13 +54,13 @@ export default function Flight() {
         <Text style={{ fontSize: 28, fontWeight: '800', color: C.blue }}>{count}</Text>
         <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, color: C.ink }}>{t('flight.users', { count })}</Text>
       </View>
+      {flight.demo ? <Text style={{ fontSize: 14, lineHeight: 20, color: C.mute }}>{t('flight.demoNote')}</Text> : null}
 
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, color: C.ink }}><Text style={{ fontWeight: '700' }}>{t('flight.willingTitle')}</Text>{t('flight.willingBody')}</Text>
         <Switch accessibilityLabel={t('flight.willingTitle')} value={settings.willing} onValueChange={(v) => updateSettings({ willing: v })} trackColor={{ true: C.blue }} />
       </View>
 
-      {err ? <Text accessibilityLiveRegion="polite" style={{ color: '#c2321b', fontWeight: '600' }}>{t(`flight.errors.${err}`)}</Text> : null}
       <View style={{ marginTop: 'auto', gap: 8 }}>
         <Button label={t('home.whoWith')} onPress={() => go('/companion')} />
         <Button label={t('flight.solo')} variant="ghost" onPress={() => go('/')} />

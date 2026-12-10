@@ -2,17 +2,20 @@ import { useCallback, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { router, useFocusEffect } from 'expo-router';
-import { useI18n } from '@/i18n';
-import { parseBoardingPass, SAMPLE_PASS, type ParseError } from '@/matcher/bcbp';
+import { errorText, useI18n } from '@/i18n';
+import { parseBoardingPass, SAMPLE_PASS, type ParseError } from '@shared/bcbp';
+import type { JoinError } from '@shared/matcher';
+import { ApiError } from '@/api/client';
 import { useApp } from '@/state/AppState';
 import { BackButton, Button, C, Screen, s } from '@/ui/kit';
 
 export default function Scan() {
   const { t } = useI18n();
-  const { setPass } = useApp();
+  const { joinFlight } = useApp();
+  const [busy, setBusy] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
-  // Kept as a code, so the text follows a language change.
-  const [error, setError] = useState<ParseError | null>(null);
+  // Kept as a code or error object, so the text follows a language change.
+  const [error, setError] = useState<{ parse: ParseError } | { api: unknown } | null>(null);
   const handled = useRef(false);
   // Only one camera preview may be active: unmount it when this screen is not on top.
   const [focused, setFocused] = useState(false);
@@ -21,19 +24,38 @@ export default function Scan() {
     return () => setFocused(false);
   }, []));
 
-  const accept = (raw: string) => {
+  /** Reads the pass here for a quick answer, then registers on the flight: the server reads it again. */
+  const accept = async (raw: string) => {
     const r = parseBoardingPass(raw);
     if (!r.ok) {
-      setError(r.error);
+      setError({ parse: r.error });
       handled.current = false;
       return;
     }
-    setPass(r.pass);
-    router.replace('/flight');
+    setBusy(true);
+    setError(null);
+    try {
+      await joinFlight(raw);
+      router.replace('/flight');
+    } catch (e) {
+      setError({ api: e });
+      handled.current = false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const errorMessage = (): string | null => {
+    if (!error) return null;
+    if ('parse' in error) return t(`scan.errors.${error.parse}`);
+    const e = error.api;
+    if (e instanceof ApiError && e.code === 'bad_pass' && typeof e.data.reason === 'string') return t(`scan.errors.${e.data.reason as ParseError}`);
+    if (e instanceof ApiError && e.code === 'join_failed' && typeof e.data.reason === 'string') return t(`flight.errors.${e.data.reason as JoinError}`);
+    return errorText(t, e);
   };
 
   const onScan = ({ data }: BarcodeScanningResult) => {
-    if (handled.current) return;
+    if (handled.current || busy) return;
     handled.current = true;
     accept(data);
   };
@@ -66,10 +88,10 @@ export default function Scan() {
         ) : null}
       </View>
 
-      {error ? <Text accessibilityLiveRegion="polite" style={{ color: '#ff9b88', fontSize: 15, fontWeight: '600' }}>{t(`scan.errors.${error}`)}</Text> : null}
+      {error ? <Text accessibilityLiveRegion="polite" style={{ color: '#ff9b88', fontSize: 15, fontWeight: '600' }}>{errorMessage()}</Text> : null}
 
       <View style={{ marginTop: 'auto', gap: 8 }}>
-        <Button label={t('scan.useSample')} variant="outline" style={{ borderColor: 'rgba(255,255,255,0.35)' }} onPress={() => accept(SAMPLE_PASS)} />
+        <Button label={t('scan.useSample')} variant="outline" style={{ borderColor: 'rgba(255,255,255,0.35)' }} busy={busy} onPress={() => accept(SAMPLE_PASS)} />
         <Text style={{ color: '#b8c4d6', fontSize: 13, textAlign: 'center' }}>{t('scan.sampleNote')}</Text>
       </View>
     </Screen>

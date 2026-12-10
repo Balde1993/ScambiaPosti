@@ -13,7 +13,7 @@ const STEPS = [
 
 export default function Home() {
   const { t } = useI18n();
-  const { authReady, user, email, pass, me, companion, myProposal } = useApp();
+  const { authReady, user, email, pass, me, companion, myProposal, myMove } = useApp();
   if (!authReady) {
     return (
       <View style={{ flex: 1, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' }}>
@@ -46,8 +46,9 @@ export default function Home() {
               <Text style={s.label}>{t('home.nextFlight')}</Text>
               <Text style={{ fontSize: 28, fontWeight: '800', color: C.ink }}>{pass.from} → {pass.to}</Text>
               <P>{t('common.flightSeat', { flight: pass.flight, seat: me.seat })}{companion ? t('home.withCompanion', { name: companion.name }) : ''}</P>
-              {myProposal ? <Chip label={t('home.pending')} color="#b2321b" bg={C.coralSoft} /> : null}
-              <Button label={companion ? t('home.seeStatus') : t('home.whoWith')} onPress={() => router.push(companion ? '/waiting' : '/companion')} />
+              {myMove ? <Chip label={t('home.asked')} color="#b2321b" bg={C.coralSoft} /> : myProposal ? <Chip label={t('home.pending')} color="#b2321b" bg={C.coralSoft} /> : null}
+              {myMove ? <Button label={t('home.answer')} onPress={() => router.push('/request')} /> : null}
+              <Button label={companion ? t('home.seeStatus') : t('home.whoWith')} variant={myMove ? 'outline' : 'primary'} onPress={() => router.push(companion ? '/waiting' : '/companion')} />
             </>
           ) : (
             <>

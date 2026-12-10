@@ -1,13 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { addPax, byId, proposalFor, respond, runMatcher, setOpt, type FlightState, type JoinError, type Passenger, type Proposal } from '@/matcher/matcher';
-import type { BoardingPass } from '@/matcher/bcbp';
-import { api, ApiError, clearToken, loadToken, saveToken, type User, type UserSettings } from '@/api/client';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState as RNAppState } from 'react-native';
+import { parseBoardingPass, type BoardingPass } from '@shared/bcbp';
+import {
+  api, ApiError, clearPass, clearToken, loadPass, loadToken, savePass, saveToken,
+  type FlightView, type Move, type Proposal, type User, type UserSettings,
+} from '@/api/client';
 import { useI18n } from '@/i18n';
-import { createDemoFlight } from './demoFlight';
+import { notifyNow } from '@/notify';
 
 export type SeatPref = UserSettings['seatPref'];
-export type JoinFlightError = JoinError | 'no_pass';
 type Settings = UserSettings;
+type Pax = FlightView['pax'][number];
+
+/** How often the flight is read again from the server while the app is open. */
+const POLL_MS = 5000;
 
 const DEFAULT_SETTINGS: Settings = {
   willing: true, sameTypeOnly: true, seatPref: 'indifferente', notifyProposals: true, notifyGate: true,
@@ -21,13 +27,17 @@ interface AppState {
   email: string | null;
   pass: BoardingPass | null;
   settings: Settings;
-  flight: FlightState;
-  me: Passenger | undefined;
+  /** My flight as the server sees it, or null before joining one. */
+  flight: FlightView | null;
+  me: FlightView['me'] | undefined;
   /** The passenger I asked to sit next to, if any. */
-  companion: Passenger | undefined;
+  companion: Pax | undefined;
   /** Seat of a companion who is not on the app. */
   companionSeat: string | null;
   myProposal: Proposal | undefined;
+  /** My own move in the open proposal, when I still have to answer it. */
+  myMove: Move | undefined;
+  paxById: (id: number) => Pax | undefined;
   /** Emails a 6-digit code. Throws ApiError. */
   startLogin: (email: string) => Promise<{ resendAfter: number }>;
   /** Checks the code; creates the account on first sign-in. Throws ApiError. */
@@ -35,29 +45,27 @@ interface AppState {
   signOut: () => Promise<void>;
   /** Deletes the account on the server. Throws ApiError. */
   deleteAccount: () => Promise<void>;
-  setPass: (p: BoardingPass) => void;
-  /** Register me on the flight with the seat from my boarding pass. Returns an error code or null. */
-  joinFlight: () => JoinFlightError | null;
-  chooseCompanion: (target: { paxId: number } | { seat: string }) => void;
-  /** Simulates the other passenger answering a proposal. */
-  answerFor: (proposalId: number, paxId: number, yes: boolean) => void;
+  /** Registers me on the flight of this boarding pass (barcode text). Throws ApiError. */
+  joinFlight: (barcode: string) => Promise<void>;
+  /** Throws ApiError. */
+  chooseCompanion: (target: { paxId: number } | { seat: string }) => Promise<void>;
+  /** My answer to the proposal that asks me to move. Throws ApiError. */
+  answer: (accept: boolean) => Promise<void>;
+  /** Demo flights: the answer of a simulated passenger. Throws ApiError. */
+  answerFor: (paxId: number, accept: boolean) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => void;
 }
 
 const Ctx = createContext<AppState | null>(null);
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
-  // The matcher mutates the flight object in place; `version` is bumped to re-render after each change.
-  const [flight, setFlight] = useState<FlightState>(createDemoFlight);
-  const [meId, setMeId] = useState<number | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [pass, setPassState] = useState<BoardingPass | null>(null);
-  const [version, setVersion] = useState(0);
-  const bump = useCallback(() => setVersion((v) => v + 1), []);
+  const [flight, setFlight] = useState<FlightView | null>(null);
   const settings = user?.settings ?? DEFAULT_SETTINGS;
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
 
   // The server writes emails (and later notifications) in the user's language: keep it in step with the app.
   useEffect(() => {
@@ -65,16 +73,25 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     api.updateMe(token, { locale: lang }).then(({ user: u }) => setUser(u)).catch(() => {});
   }, [token, user, lang]);
 
-  // Restore the saved session. A 401 means it expired or the account is gone; a network error
-  // keeps the token so the user stays signed in when the server is briefly down.
+  // Restore the saved session and flight. A 401 means it expired or the account is gone; a network
+  // error keeps the token so the user stays signed in when the server is briefly down.
   useEffect(() => {
     let alive = true;
     (async () => {
-      const t = await loadToken().catch(() => null);
-      if (t) {
+      const tk = await loadToken().catch(() => null);
+      if (tk) {
         try {
-          const { user: u } = await api.me(t);
-          if (alive) { setToken(t); setUser(u); }
+          const { user: u } = await api.me(tk);
+          if (!alive) return;
+          setToken(tk);
+          setUser(u);
+          const { flight: f } = await api.currentFlight(tk);
+          const raw = await loadPass().catch(() => null);
+          const parsed = raw ? parseBoardingPass(raw) : null;
+          if (alive && f) {
+            setFlight(f);
+            if (parsed?.ok) setPassState(parsed.pass);
+          }
         } catch (e) {
           if (e instanceof ApiError && e.status === 401) await clearToken();
           else console.warn('Sessione non verificata:', e instanceof Error ? e.message : e);
@@ -85,15 +102,65 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     return () => { alive = false; };
   }, []);
 
+  const refresh = useCallback(async () => {
+    if (!token) return;
+    try {
+      const { flight: f } = await api.currentFlight(token);
+      setFlight(f);
+    } catch (e) {
+      // Offline for a moment: keep showing the last known state.
+      if (e instanceof ApiError && e.status !== 0) console.warn('Volo non aggiornato:', e.message);
+    }
+  }, [token]);
+
+  // Other passengers act on their phones: read the flight again every few seconds while the app is
+  // in the foreground. (Server push notifications need a development build, not Expo Go.)
+  const hasFlight = flight !== null;
+  useEffect(() => {
+    if (!token || !hasFlight) return;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const start = () => { if (!timer) timer = setInterval(refresh, POLL_MS); };
+    const stop = () => { if (timer) clearInterval(timer); timer = null; };
+    if (RNAppState.currentState === 'active') start();
+    const sub = RNAppState.addEventListener('change', (s) => {
+      if (s === 'active') { refresh(); start(); } else stop();
+    });
+    return () => { stop(); sub.remove(); };
+  }, [token, hasFlight, refresh]);
+
+  // Local notifications for what other people did: someone asks for my seat, or my swap is done.
+  const notified = useRef(new Set<string>());
+  const wasTogether = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!flight) { wasTogether.current = null; return; }
+    const pr = flight.proposal;
+    const mine = pr?.moves.find((m) => m.id === flight.me.id && !m.ok);
+    const name = (id: number) => flight.pax.find((p) => p.id === id)?.name.split(' ')[0] ?? '…';
+    const key = pr ? `ask-${flight.id}-${pr.id}` : '';
+    if (pr && mine && settings.notifyProposals && !notified.current.has(key)) {
+      notified.current.add(key);
+      const asker = pr.moves.find((m) => m.role === 'member' && m.ok)?.id ?? pr.members.find((id) => id !== flight.me.id);
+      const friendId = pr.members.find((id) => id !== asker);
+      const friend = friendId === flight.me.id ? t('waiting.you') : friendId !== undefined ? name(friendId) : t('request.theirFriend');
+      notifyNow(t('waiting.notifyTitle'), t('waiting.notifyBody', { me: asker !== undefined ? name(asker) : '…', from: mine.from, friend, to: mine.to }), '/request').catch(() => {});
+    }
+    const together = !!flight.group?.together;
+    if (wasTogether.current === false && together && settings.notifyProposals) {
+      const other = flight.group?.members.find((id) => id !== flight.me.id);
+      const who = other !== undefined ? name(other) : t('common.friend');
+      notifyNow(t('request.doneTitle', { name: who }), t('confirmed.chip'), '/confirmed').catch(() => {});
+    }
+    wasTogether.current = together;
+  }, [flight, settings.notifyProposals, t]);
+
   const resetLocal = useCallback(async () => {
     await clearToken().catch(() => {});
+    await clearPass().catch(() => {});
     setToken(null);
     setUser(null);
     setPassState(null);
-    setMeId(null);
-    setFlight(createDemoFlight());
-    bump();
-  }, [bump]);
+    setFlight(null);
+  }, []);
 
   const startLogin = useCallback(async (email: string) => {
     const r = await api.startLogin(email, lang);
@@ -105,6 +172,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     await saveToken(r.token);
     setToken(r.token);
     setUser(r.user);
+    const { flight: f } = await api.currentFlight(r.token).catch(() => ({ flight: null }));
+    setFlight(f);
     return { isNew: r.isNew };
   }, []);
 
@@ -123,70 +192,76 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     if (!token) return;
     setUser((u) => (u ? { ...u, displayName: patch.displayName !== undefined ? patch.displayName : u.displayName, settings: { ...u.settings, ...stripName(patch) } } : u));
     api.updateMe(token, patch)
-      .then(({ user: u }) => setUser(u))
+      .then(({ user: u }) => { setUser(u); return refresh(); })
       .catch((e) => {
         console.warn('Impostazioni non salvate:', e instanceof Error ? e.message : e);
         api.me(token).then(({ user: u }) => setUser(u)).catch(() => {});
       });
-  }, [token]);
+  }, [token, refresh]);
 
-  const setPass = useCallback((p: BoardingPass) => setPassState(p), []);
-
-  const joinFlight = useCallback((): JoinFlightError | null => {
-    const st = flight;
-    if (!pass) return 'no_pass';
-    const existing = meId !== null ? byId(st, meId) : undefined;
-    if (existing) return null;
-    if (st.opts.strict !== settings.sameTypeOnly) setOpt(st, 'strict', settings.sameTypeOnly);
-    const err = addPax(st, { name: pass.displayName, seat: pass.seat, willing: settings.willing });
-    if (err) return err;
-    setMeId(st.pax[st.pax.length - 1].id);
+  const joinFlight = useCallback(async (barcode: string) => {
+    const tk = needToken(token);
+    const { flight: f } = await api.joinFlight(tk, barcode);
+    const parsed = parseBoardingPass(barcode);
+    if (parsed.ok) setPassState(parsed.pass);
+    setFlight(f);
+    await savePass(barcode).catch(() => {});
     // First boarding pass: the name printed on it becomes the profile name.
-    if (user && !user.displayName) saveProfile({ displayName: pass.displayName });
-    bump();
-    return null;
-  }, [flight, pass, meId, settings.sameTypeOnly, settings.willing, user, saveProfile, bump]);
+    if (user && !user.displayName) saveProfile({ displayName: f.me.name });
+  }, [token, user, saveProfile]);
 
-  const chooseCompanion = useCallback((target: { paxId: number } | { seat: string }) => {
-    const st = flight;
-    const me = meId !== null ? byId(st, meId) : undefined;
-    if (!me) return;
-    me.pref = 'paxId' in target ? { kind: 'pax', id: target.paxId } : { kind: 'seat', seat: target.seat };
-    me.t = st.ev + st.nextId;
-    runMatcher(st);
-    bump();
-  }, [flight, meId, bump]);
+  const chooseCompanion = useCallback(async (target: { paxId: number } | { seat: string }) => {
+    const tk = needToken(token);
+    if (!flight) throw new ApiError(404, 'not_on_flight', '');
+    setFlight((await api.chooseCompanion(tk, flight.id, target)).flight);
+  }, [token, flight]);
 
-  const answerFor = useCallback((proposalId: number, paxId: number, yes: boolean) => {
-    respond(flight, proposalId, paxId, yes);
-    bump();
-  }, [flight, bump]);
-
-  const updateSettings = useCallback((patch: Partial<Settings>) => {
-    saveProfile(patch);
-    const st = flight;
-    if (patch.sameTypeOnly !== undefined) { setOpt(st, 'strict', patch.sameTypeOnly); bump(); }
-    if (patch.willing !== undefined && meId !== null) {
-      const me = byId(st, meId);
-      if (me) { me.willing = patch.willing; runMatcher(st); bump(); }
+  const answer = useCallback(async (accept: boolean) => {
+    const tk = needToken(token);
+    if (!flight?.proposal) throw new ApiError(404, 'proposal_not_found', '');
+    try {
+      setFlight((await api.respond(tk, flight.id, flight.proposal.id, accept)).flight);
+    } catch (e) {
+      refresh();
+      throw e;
     }
-  }, [flight, meId, saveProfile, bump]);
+  }, [token, flight, refresh]);
+
+  const answerFor = useCallback(async (paxId: number, accept: boolean) => {
+    const tk = needToken(token);
+    if (!flight?.proposal) throw new ApiError(404, 'proposal_not_found', '');
+    try {
+      setFlight((await api.simulate(tk, flight.id, flight.proposal.id, paxId, accept)).flight);
+    } catch (e) {
+      refresh();
+      throw e;
+    }
+  }, [token, flight, refresh]);
+
+  // The server applies "willing" and "like-for-like" to my flights; saveProfile then reloads the flight.
+  const updateSettings = useCallback((patch: Partial<Settings>) => saveProfile(patch), [saveProfile]);
 
   const value = useMemo<AppState>(() => {
-    const st = flight;
-    const me = meId !== null ? byId(st, meId) : undefined;
-    const companion = me?.pref?.kind === 'pax' ? byId(st, me.pref.id) : undefined;
+    const me = flight?.me;
+    const paxById = (id: number) => flight?.pax.find((p) => p.id === id);
+    const companion = me?.pref?.kind === 'pax' ? paxById(me.pref.id) : undefined;
+    const myProposal = flight?.proposal ?? undefined;
     return {
-      authReady, user, email: user?.email ?? null, pass, settings, flight: st, me, companion,
+      authReady, user, email: user?.email ?? null, pass, settings, flight, me, companion,
       companionSeat: me?.pref?.kind === 'seat' ? me.pref.seat : null,
-      myProposal: me ? proposalFor(st, me.id) : undefined,
-      startLogin, verifyLogin, signOut, deleteAccount, setPass, joinFlight, chooseCompanion, answerFor, updateSettings,
+      myProposal,
+      myMove: myProposal?.moves.find((m) => m.id === me?.id && !m.ok),
+      paxById,
+      startLogin, verifyLogin, signOut, deleteAccount, joinFlight, chooseCompanion, answer, answerFor, updateSettings,
     };
-    // version is the signal that the mutable flight changed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version, flight, meId, authReady, user, pass, settings, startLogin, verifyLogin, signOut, deleteAccount, setPass, joinFlight, chooseCompanion, answerFor, updateSettings]);
+  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, signOut, deleteAccount, joinFlight, chooseCompanion, answer, answerFor, updateSettings]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+function needToken(token: string | null): string {
+  if (!token) throw new ApiError(401, 'unauthorized', 'Accedi di nuovo.');
+  return token;
 }
 
 function stripName<T extends { displayName?: unknown }>(p: T): Omit<T, 'displayName'> {

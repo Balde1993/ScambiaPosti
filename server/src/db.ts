@@ -51,6 +51,31 @@ export function openDb(path: string): DB {
       at  INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS send_log_key ON send_log(key, at);
+
+    -- One row per real flight (carrier + number + date). The matcher's whole state for the
+    -- flight (passengers, proposals, refusals) is kept as JSON and updated in a transaction.
+    CREATE TABLE IF NOT EXISTS flights (
+      id          TEXT PRIMARY KEY,
+      carrier     TEXT NOT NULL,
+      number      TEXT NOT NULL,
+      date        TEXT NOT NULL,
+      origin      TEXT NOT NULL,
+      destination TEXT NOT NULL,
+      demo        INTEGER NOT NULL DEFAULT 0,
+      state       TEXT NOT NULL,
+      created_at  INTEGER NOT NULL,
+      updated_at  INTEGER NOT NULL
+    );
+
+    -- Which account is which passenger. Passengers without a row here are demo "bots".
+    CREATE TABLE IF NOT EXISTS flight_members (
+      flight_id TEXT NOT NULL REFERENCES flights(id) ON DELETE CASCADE,
+      user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      pax_id    INTEGER NOT NULL,
+      joined_at INTEGER NOT NULL,
+      PRIMARY KEY (flight_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS flight_members_user ON flight_members(user_id, joined_at);
   `);
   // Columns added after the first version: bring databases created earlier up to date.
   addColumn(db, 'users', 'locale', "TEXT NOT NULL DEFAULT 'it'");

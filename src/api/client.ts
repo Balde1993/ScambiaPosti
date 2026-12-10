@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
+import type { Move, Pref, Proposal, Waiting } from '@shared/matcher';
 
 /** Mirrors the server's User (server/src/app.ts). */
 export interface User {
@@ -21,6 +22,25 @@ export interface User {
   };
 }
 export type UserSettings = User['settings'];
+export type { Move, Pref, Proposal, Waiting };
+
+/** Mirrors the server's FlightView (server/src/flights.ts): the flight as seen by me. */
+export interface FlightView {
+  id: string;
+  flight: string;
+  date: string;
+  from: string;
+  to: string;
+  rows: number;
+  /** Demonstration flight: other passengers are bots whose answers I give from the app. */
+  demo: boolean;
+  me: { id: number; name: string; seat: string; pref: Pref; willing: boolean };
+  pax: { id: number; name: string; seat: string; bot: boolean }[];
+  /** The open proposal that involves me, if any. */
+  proposal: Proposal | null;
+  group: { members: number[]; anchors: string[]; together: boolean; waiting: Waiting | null } | null;
+}
+type F = { flight: FlightView };
 
 export class ApiError extends Error {
   status: number;
@@ -49,6 +69,12 @@ const TOKEN_KEY = 'session-token';
 export const loadToken = () => SecureStore.getItemAsync(TOKEN_KEY);
 export const saveToken = (t: string) => SecureStore.setItemAsync(TOKEN_KEY, t);
 export const clearToken = () => SecureStore.deleteItemAsync(TOKEN_KEY);
+
+/** The last boarding pass scanned (barcode text), to show its details after a restart. */
+const PASS_KEY = 'boarding-pass';
+export const loadPass = () => SecureStore.getItemAsync(PASS_KEY);
+export const savePass = (raw: string) => SecureStore.setItemAsync(PASS_KEY, raw);
+export const clearPass = () => SecureStore.deleteItemAsync(PASS_KEY);
 
 async function request<T>(method: string, path: string, opts: { body?: unknown; token?: string | null } = {}): Promise<T> {
   const ctrl = new AbortController();
@@ -82,4 +108,15 @@ export const api = {
   updateMe: (token: string, patch: Partial<UserSettings> & { displayName?: string | null; locale?: User['locale'] }) => request<{ user: User }>('PATCH', '/me', { token, body: patch }),
   logout: (token: string) => request<{ ok: true }>('POST', '/auth/logout', { token }),
   deleteAccount: (token: string) => request<{ ok: true }>('DELETE', '/me', { token }),
+
+  currentFlight: (token: string) => request<{ flight: FlightView | null }>('GET', '/flights/current', { token }),
+  /** The server reads the barcode itself: the seat is the one printed on the pass. */
+  joinFlight: (token: string, barcode: string) => request<F>('POST', '/flights/join', { token, body: { barcode } }),
+  chooseCompanion: (token: string, flightId: string, target: { paxId: number } | { seat: string }) =>
+    request<F>('POST', `/flights/${encodeURIComponent(flightId)}/companion`, { token, body: target }),
+  respond: (token: string, flightId: string, proposalId: number, accept: boolean) =>
+    request<F>('POST', `/flights/${encodeURIComponent(flightId)}/proposals/${proposalId}/respond`, { token, body: { accept } }),
+  /** Demo flights only: answer for a simulated passenger. */
+  simulate: (token: string, flightId: string, proposalId: number, paxId: number, accept: boolean) =>
+    request<F>('POST', `/flights/${encodeURIComponent(flightId)}/proposals/${proposalId}/simulate`, { token, body: { paxId, accept } }),
 };

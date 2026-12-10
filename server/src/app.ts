@@ -3,6 +3,7 @@ import { Hono, type Context } from 'hono';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { DB } from './db.ts';
 import { isLocale, type Locale, type Mailer } from './mailer.ts';
+import { leaveAllFlights, registerFlightRoutes, syncUserSettings } from './flights.ts';
 
 /**
  * Sign-up and sign-in are one flow: the user types an email, receives a 6-digit code,
@@ -26,6 +27,8 @@ export interface Deps {
   /** Client address for rate limiting. */
   ipOf?: (c: Context) => string;
 }
+
+export type AppEnv = { Variables: { user: User; tokenHash: string } };
 
 type SeatPref = 'finestrino' | 'corridoio' | 'indifferente';
 const SEAT_PREFS: SeatPref[] = ['finestrino', 'corridoio', 'indifferente'];
@@ -100,7 +103,7 @@ const defaultIp = (c: Context) => {
 };
 
 export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp }: Deps) {
-  const app = new Hono<{ Variables: { user: User; tokenHash: string } }>();
+  const app = new Hono<AppEnv>();
   const codeHash = (email: string, code: string) => createHmac('sha256', secret).update(`${email}:${code}`).digest('hex');
 
   const fail = (c: Context, status: 400 | 401 | 404 | 429 | 502, error: string, message: string, extra: object = {}) =>
@@ -193,7 +196,7 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
   });
 
   // Everything below needs "Authorization: Bearer <token>".
-  app.use('/me', async (c, next) => {
+  const requireUser = async (c: Context<AppEnv>, next: () => Promise<void>) => {
     const m = /^Bearer (\S+)$/.exec(c.req.header('Authorization') ?? '');
     if (!m) return fail(c, 401, 'unauthorized', 'Accedi di nuovo.');
     const th = sha256(m[1]);
@@ -204,7 +207,9 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     c.set('user', toUser(row));
     c.set('tokenHash', th);
     await next();
-  });
+  };
+  app.use('/me', requireUser);
+  app.use('/flights/*', requireUser);
   app.use('/auth/logout', async (c, next) => {
     const m = /^Bearer (\S+)$/.exec(c.req.header('Authorization') ?? '');
     if (m) c.set('tokenHash', sha256(m[1]));
@@ -242,12 +247,16 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     }
     const id = c.get('user').id;
     if (sets.length) db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals, id);
+    // Swap-related settings also apply to the flights the user is already on.
+    syncUserSettings(db, id, { willing: b.willing as boolean | undefined, sameTypeOnly: b.sameTypeOnly as boolean | undefined }, now());
     return c.json({ user: toUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id) as Row) });
   });
 
   /** Delete the account and everything linked to it (sessions cascade). */
   app.delete('/me', (c) => {
     const u = c.get('user');
+    // First leave every flight, so proposals involving this person are cancelled for the others.
+    leaveAllFlights(db, u.id, now());
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
     db.prepare('DELETE FROM login_codes WHERE email = ?').run(u.email);
     return c.json({ ok: true });
@@ -259,6 +268,8 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     if (th) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(th);
     return c.json({ ok: true });
   });
+
+  registerFlightRoutes(app, db, now);
 
   app.notFound((c) => fail(c, 404, 'not_found', 'Indirizzo API inesistente.'));
   app.onError((err, c) => {
