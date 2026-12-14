@@ -133,6 +133,8 @@ export const api = {
   updateMe: (token: string, patch: Partial<UserSettings> & { displayName?: string | null; locale?: User['locale'] }) => request<{ user: User }>('PATCH', '/me', { token, body: patch }),
   logout: (token: string) => request<{ ok: true }>('POST', '/auth/logout', { token }),
   deleteAccount: (token: string) => request<{ ok: true }>('DELETE', '/me', { token }),
+  /** This phone receives push notifications for the account (until sign-out). */
+  registerPush: (token: string, pushToken: string) => request<{ ok: true }>('POST', '/push/token', { token, body: { token: pushToken } }),
 
   currentFlight: (token: string) => request<{ flight: FlightView | null }>('GET', '/flights/current', { token }),
   /** The server reads the barcode itself: the seat is the one printed on the pass. */

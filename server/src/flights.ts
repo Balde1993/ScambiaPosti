@@ -10,6 +10,7 @@ import type { AppEnv } from './app.ts';
 import type { DB } from './db.ts';
 import { createDemoFlight, demoFlightFor, isDemoPass } from './demo.ts';
 import { MAX_IMAGE_BYTES, readBarcodesInImage } from './barcode.ts';
+import { flightEvents, queue } from './push.ts';
 
 /**
  * Flights live on the server: every passenger of a flight sees the same state, and the matcher
@@ -75,6 +76,8 @@ const isoDate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function tx<T>(db: DB, fn: () => T): T {
+  const q = queue(db);
+  const queued = q.length;
   db.exec('BEGIN IMMEDIATE');
   try {
     const r = fn();
@@ -82,6 +85,7 @@ function tx<T>(db: DB, fn: () => T): T {
     return r;
   } catch (e) {
     db.exec('ROLLBACK');
+    q.length = queued; // nothing happened: no notifications either
     throw e;
   }
 }
@@ -90,8 +94,12 @@ function tx<T>(db: DB, fn: () => T): T {
 const loadState = (row: FlightRow) => upgradeState(JSON.parse(row.state) as FlightState);
 
 const loadRow = (db: DB, id: string) => db.prepare('SELECT * FROM flights WHERE id = ?').get(id) as FlightRow | undefined;
-const save = (db: DB, id: string, st: FlightState, t: number) =>
+/** Saves a flight and queues push notifications for what changed for the accounts on it. */
+function save(db: DB, id: string, st: FlightState, t: number) {
+  const old = loadRow(db, id);
   db.prepare('UPDATE flights SET state = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(st), t, id);
+  queue(db).push(...flightEvents(old ? loadState(old) : null, st, members(db, id)));
+}
 
 /** Passenger id → account id, for the real people on a flight. */
 function members(db: DB, flightId: string): Map<number, string> {

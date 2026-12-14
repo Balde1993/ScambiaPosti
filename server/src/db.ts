@@ -87,6 +87,17 @@ export function openDb(path: string): DB {
   addColumn(db, 'flight_members', 'pass_hash', 'TEXT');
   // Guest accounts (no email yet): their email column holds a placeholder that is never a valid address.
   addColumn(db, 'users', 'guest', 'INTEGER NOT NULL DEFAULT 0');
+  // Devices that receive push notifications. Tied to the session: signing out stops them.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS push_tokens (
+      token        TEXT PRIMARY KEY,
+      user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      session_hash TEXT NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+      updated_at   INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS push_tokens_user ON push_tokens(user_id);
+    CREATE INDEX IF NOT EXISTS push_tokens_session ON push_tokens(session_hash);
+  `);
   return db;
 }
 

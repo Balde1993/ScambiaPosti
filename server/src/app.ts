@@ -3,6 +3,7 @@ import { Hono, type Context } from 'hono';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { DB } from './db.ts';
 import { isLocale, type Locale, type Mailer } from './mailer.ts';
+import { flush, isPushToken, MAX_DEVICES, type Pusher } from './push.ts';
 import { leaveAllFlights, moveGuestFlights, registerFlightRoutes, syncUserSettings } from './flights.ts';
 
 /**
@@ -31,6 +32,8 @@ export interface Deps {
   now?: () => number;
   /** Client address for rate limiting. */
   ipOf?: (c: Context) => string;
+  /** Sends push notifications. Without it, none are sent. */
+  pusher?: Pusher;
 }
 
 export type AppEnv = { Variables: { user: User; tokenHash: string } };
@@ -111,8 +114,16 @@ const defaultIp = (c: Context) => {
   }
 };
 
-export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp }: Deps) {
+export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp, pusher }: Deps) {
   const app = new Hono<AppEnv>();
+  // Push notifications queued while handling a request go out once it is done.
+  app.use('*', async (_c, next) => {
+    try {
+      await next();
+    } finally {
+      flush(db, pusher);
+    }
+  });
   const codeHash = (email: string, code: string) => createHmac('sha256', secret).update(`${email}:${code}`).digest('hex');
 
   const fail = (c: Context, status: 400 | 401 | 404 | 429 | 502, error: string, message: string, extra: object = {}) =>
@@ -276,6 +287,7 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
   };
   app.use('/me', requireUser);
   app.use('/flights/*', requireUser);
+  app.use('/push/*', requireUser);
   app.use('/auth/logout', async (c, next) => {
     const m = /^Bearer (\S+)$/.exec(c.req.header('Authorization') ?? '');
     if (m) c.set('tokenHash', sha256(m[1]));
@@ -338,6 +350,29 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     }
     const th = c.get('tokenHash');
     if (th) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(th);
+    return c.json({ ok: true });
+  });
+
+  /**
+   * This device wants push notifications (Expo push token). Tied to the session, so signing out
+   * or deleting the account stops them; a device that changes account moves with it.
+   */
+  app.post('/push/token', async (c) => {
+    const b = await body(c);
+    if (!isPushToken(b.token)) return fail(c, 400, 'invalid_field', 'Token di notifica non valido.', { field: 'token' });
+    const id = c.get('user').id;
+    db.prepare(`INSERT INTO push_tokens (token, user_id, session_hash, updated_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, session_hash = excluded.session_hash, updated_at = excluded.updated_at`)
+      .run(b.token, id, c.get('tokenHash'), now());
+    db.prepare(`DELETE FROM push_tokens WHERE user_id = ? AND token NOT IN
+                (SELECT token FROM push_tokens WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?)`).run(id, id, MAX_DEVICES);
+    return c.json({ ok: true });
+  });
+
+  /** This device no longer wants push notifications (e.g. turned off in the app). */
+  app.delete('/push/token', async (c) => {
+    const b = await body(c);
+    if (typeof b.token === 'string') db.prepare('DELETE FROM push_tokens WHERE token = ? AND user_id = ?').run(b.token, c.get('user').id);
     return c.json({ ok: true });
   });
 

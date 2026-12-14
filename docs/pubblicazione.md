@@ -213,6 +213,19 @@ Una volta sola, prima della prima build:
 
    Una build senza questo indirizzo mostra subito "server non raggiungibile". Non usa mai, per errore, il PC di sviluppo.
 
+**Notifiche push** (richieste di scambio e scambi fatti, anche con l'app chiusa). Una volta sola:
+
+- **iPhone:** alla prima build `production` o `preview`, EAS chiede se configurare le notifiche push. Rispondi sì e lascia che crei la chiave APNs.
+- **Android:** serve un progetto Firebase gratuito.
+  1. Su https://console.firebase.google.com crea un progetto e aggiungi un'app Android con package `it.scambiaposti.app`.
+  2. Scarica `google-services.json` nella cartella del progetto e aggiungi in `app.json`, dentro `android`: `"googleServicesFile": "./google-services.json"`. Di solito si tiene nel repository: identifica il progetto, non dà accesso all'invio.
+  3. In Firebase → *Impostazioni progetto* → *Account di servizio* → *Genera nuova chiave privata*: scarichi un file JSON. **Questo invece è segreto: non metterlo nel repository.**
+  4. Caricalo su EAS con `npx eas-cli@latest credentials` → Android → production → *Google Service Account* → *FCM V1*.
+
+Il server non ha bisogno di chiavi per le push: le invia tramite il servizio di Expo. Solo se nel pannello Expo attivi la "enhanced push security", aggiungi `EXPO_ACCESS_TOKEN` nel `.env` del server.
+
+In Expo Go le push dal server non arrivano (su Android di sicuro, su iPhone non è garantito): l'app usa allora le notifiche locali, solo mentre è aperta. Le push vere si provano con una build `preview`.
+
 **Identificativi dell'app:** `it.scambiaposti.app`, sia per iOS (`ios.bundleIdentifier`) sia per Android (`android.package`) in `app.json`. **Si possono cambiare solo prima del primo caricamento sugli store**; dopo restano per sempre.
 
 **Build di prova da installare sui tuoi telefoni** (Android: file .apk; iPhone: serve registrare il dispositivo, EAS ti guida):
@@ -269,4 +282,5 @@ npx eas-cli@latest build --profile production --platform all
 - [ ] **Pagina web per la cancellazione dell'account** (Play Store).
 - [ ] **Screenshot e testi** per le schede degli store.
 - [ ] **Icona e splash definitive.**
+- [ ] **Firebase per le notifiche Android** (vedi sezione 8).
 - [ ] **Ritocchi all'app:** pulsanti "Simula" e voli demo, da decidere se tenerli visibili nella versione pubblica.

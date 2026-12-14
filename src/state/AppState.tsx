@@ -6,7 +6,7 @@ import {
   type FlightView, type Move, type Proposal, type User, type UserSettings,
 } from '@/api/client';
 import { useI18n } from '@/i18n';
-import { notifyNow } from '@/notify';
+import { getPushToken, notifyNow } from '@/notify';
 
 export type SeatPref = UserSettings['seatPref'];
 type Settings = UserSettings;
@@ -131,7 +131,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [token]);
 
   // Other passengers act on their phones: read the flight again every few seconds while the app is
-  // in the foreground. (Server push notifications need a development build, not Expo Go.)
+  // in the foreground. With the app closed, the server sends push notifications instead.
   const hasFlight = flight !== null;
   useEffect(() => {
     if (!token || !hasFlight) return;
@@ -145,7 +145,30 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     return () => { stop(); sub.remove(); };
   }, [token, hasFlight, refresh]);
 
-  // Local notifications for what other people did: someone asks for my seat, or my swap is done.
+  // Push notifications from the server, with the app closed. Registered for each session (signing out
+  // ends it on the server) and again whenever the app comes back, in case permission was just given.
+  const pushFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!token) { pushFor.current = null; return; }
+    const register = async () => {
+      if (pushFor.current === token) return;
+      const pt = await getPushToken(t('permission.channel'));
+      if (!pt) return;
+      try {
+        await api.registerPush(token, pt);
+        pushFor.current = token;
+      } catch {
+        // Offline: try again next time the app comes back.
+      }
+    };
+    register();
+    const sub = RNAppState.addEventListener('change', (s) => { if (s === 'active') register(); });
+    return () => sub.remove();
+  }, [token, t]);
+
+  // Without push (Expo Go, permission refused, offline), local notifications for what other people
+  // did while the app is open: someone asks for my seat, or my swap is done. With push, the server
+  // sends those, and local ones would be duplicates.
   const notified = useRef(new Set<string>());
   const wasTogether = useRef<boolean | null>(null);
   useEffect(() => {
@@ -155,7 +178,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const mine = pr?.moves.find((m) => own.has(m.id) && !m.ok);
     const name = (id: number) => flight.pax.find((p) => p.id === id)?.name?.split(' ')[0] ?? t('common.friend');
     const key = pr ? `ask-${flight.id}-${pr.id}` : '';
-    if (pr && mine && settings.notifyProposals && !notified.current.has(key)) {
+    const local = settings.notifyProposals && pushFor.current !== token;
+    if (pr && mine && local && !notified.current.has(key)) {
       notified.current.add(key);
       // Someone I travel with asks me to move next to them: their name. A stranger's group: no names.
       const asker = pr.moves.find((m) => m.role === 'member' && m.ok)?.id ?? pr.members.find((id) => !own.has(id));
@@ -165,13 +189,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       notifyNow(t('waiting.notifyTitle'), body, '/request').catch(() => {});
     }
     const together = !!flight.group?.together;
-    if (wasTogether.current === false && together && settings.notifyProposals) {
+    if (wasTogether.current === false && together && local) {
       const other = flight.group?.members.find((id) => id !== flight.me.id);
       const who = other !== undefined ? name(other) : t('common.friend');
       notifyNow(t('request.doneTitle', { name: who }), t('confirmed.chip'), '/confirmed').catch(() => {});
     }
     wasTogether.current = together;
-  }, [flight, settings.notifyProposals, t]);
+  }, [flight, settings.notifyProposals, t, token]);
 
   const resetLocal = useCallback(async () => {
     await clearToken().catch(() => {});

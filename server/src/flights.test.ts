@@ -7,6 +7,7 @@ const SAMPLE_PASS = demoPass(DEMO_FLIGHTS[0], 'marta', new Date(2026, 11, 11));
 const SAMPLE_PASS_WIDE = demoPass(DEMO_FLIGHTS[1], 'marta', new Date(2026, 11, 11));
 import { createApp } from './app.ts';
 import { openDb } from './db.ts';
+import type { PushMessage } from './push.ts';
 
 /** A boarding pass barcode (IATA BCBP) for tests. */
 const pass = (name: string, seat: string, opts: { carrier?: string; flight?: string; day?: string } = {}) =>
@@ -15,9 +16,15 @@ const pass = (name: string, seat: string, opts: { carrier?: string; flight?: str
 function setup() {
   const db = openDb(':memory:');
   const sent: { to: string; code: string }[] = [];
+  // Push notifications "sent": a token containing "gone" is unknown to the push service.
+  const pushed: PushMessage[] = [];
+  const pusher = async (ms: PushMessage[]) => {
+    pushed.push(...ms);
+    return ms.map((m) => (m.to.includes('gone') ? { status: 'error' as const, details: { error: 'DeviceNotRegistered' } } : { status: 'ok' as const }));
+  };
   // 10 December: the test passes are for 18 December (day 352).
   let t = new Date(2026, 11, 10, 10).getTime();
-  const app = createApp({ db, secret: 's', now: () => t, ipOf: () => '10.0.0.1', mailer: async (to, code) => { sent.push({ to, code }); } });
+  const app = createApp({ db, secret: 's', now: () => t, ipOf: () => '10.0.0.1', pusher, mailer: async (to, code) => { sent.push({ to, code }); } });
   const call = async (method: string, path: string, body?: unknown, token?: string) => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -40,7 +47,7 @@ function setup() {
       call: (method: string, path: string, b?: unknown) => call(method, path, b, token),
     };
   };
-  return { db, user, call, setNow: (ms: number) => { t = ms; }, sentTo: (email: string) => sent.filter((x) => x.to === email).at(-1)?.code };
+  return { db, user, call, pushed, setNow: (ms: number) => { t = ms; }, sentTo: (email: string) => sent.filter((x) => x.to === email).at(-1)?.code };
 }
 
 test('flights need an account', async () => {
@@ -535,4 +542,68 @@ test('privacy: strangers in a swap have no name; my group does; search needs 2 l
   assert.deepEqual((await search('car')).map((p: any) => p.name), ['Carla V.']);
   assert.deepEqual(await search('arla'), [], 'only the start of a name or surname');
   assert.deepEqual(await search('bru'), [], 'not myself');
+});
+
+test('push: the one asked and the group are notified on their devices, in their language', async () => {
+  const s = setup();
+  const anna = await s.user('anna@b.it');
+  const bruno = await s.user('bruno@b.it');
+  const ada = await s.user('ada@b.it');
+  const tok = (n: string) => `ExponentPushToken[${n}]`;
+  assert.equal((await bruno.call('POST', '/push/token', { token: 'nope' })).status, 400);
+  assert.equal((await s.call('POST', '/push/token', { token: tok('x') })).status, 401);
+  for (const [u, n] of [[anna, 'anna'], [bruno, 'bruno'], [ada, 'ada']] as const) {
+    assert.equal((await u.call('POST', '/push/token', { token: tok(n) })).status, 200);
+  }
+  await bruno.patch({ locale: 'en' });
+
+  const fa = (await anna.join(pass('BIANCHI/ANNA', '14C'))).json.flight;
+  await bruno.join(pass('NERI/BRUNO', '31C'));
+  const fd = (await ada.join(pass('VERDI/ADA', '31B'))).json.flight;
+  assert.equal(s.pushed.length, 0, 'joining alone notifies nobody');
+
+  const pr = (await anna.companion(fa.id, { paxId: fd.me.id })).json.flight.proposal;
+  assert.deepEqual(s.pushed.map((m) => m.to), [tok('bruno')], 'only Bruno, who is asked to move');
+  const ask = s.pushed[0];
+  assert.equal(ask.title, 'Would you swap seats?');
+  assert.match(ask.body, /31C.*14C/);
+  assert.ok(!/Anna|Ada/.test(ask.body), 'a stranger\'s group: no names');
+  assert.equal(ask.data.url, '/request');
+
+  s.pushed.length = 0;
+  await bruno.respond(fa.id, pr.id, true);
+  const done = s.pushed.filter((m) => m.data.url === '/confirmed');
+  assert.deepEqual(done.map((m) => m.to).sort(), [tok('ada'), tok('anna')]);
+  assert.equal(done.find((m) => m.to === tok('anna'))!.title, 'Fatto: sei accanto a Ada');
+});
+
+test('push: off in settings, after signing out, and devices the service no longer knows', async () => {
+  const s = setup();
+  const anna = await s.user('anna@b.it');
+  const bruno = await s.user('bruno@b.it');
+  const ada = await s.user('ada@b.it');
+  await bruno.call('POST', '/push/token', { token: 'ExponentPushToken[gone]' });
+  const fa = (await anna.join(pass('BIANCHI/ANNA', '14C'))).json.flight;
+  await bruno.join(pass('NERI/BRUNO', '31C'));
+  const fd = (await ada.join(pass('VERDI/ADA', '31B'))).json.flight;
+  await anna.companion(fa.id, { paxId: fd.me.id });
+  assert.equal(s.pushed.length, 1);
+  await new Promise((r) => setImmediate(r));
+  const count = () => (s.db.prepare('SELECT COUNT(*) AS n FROM push_tokens').get() as { n: number }).n;
+  assert.equal(count(), 0, 'the unknown device is forgotten');
+
+  // Notifications of proposals turned off: nothing is sent.
+  await bruno.call('POST', '/push/token', { token: 'ExponentPushToken[b2]' });
+  await bruno.patch({ notifyProposals: false });
+  await anna.call('DELETE', `/flights/${fa.id}/membership`);
+  s.pushed.length = 0;
+  await anna.join(pass('BIANCHI/ANNA', '14C'));
+  await anna.companion(fa.id, { paxId: fd.me.id });
+  assert.ok((await bruno.current()).proposal, 'Bruno is asked again');
+  assert.equal(s.pushed.length, 0);
+
+  // Signing out ends the session and its device.
+  assert.equal(count(), 1);
+  await bruno.call('POST', '/auth/logout');
+  assert.equal(count(), 0);
 });
