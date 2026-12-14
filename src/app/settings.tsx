@@ -2,6 +2,7 @@ import { Switch, Text, View } from 'react-native';
 import Constants from 'expo-constants';
 import { LANG_NAMES, useI18n, type LangPref } from '@/i18n';
 import { useApp } from '@/state/AppState';
+import { AccountActions } from '@/ui/AccountActions';
 import { BackButton, C, Screen, Segmented, Title, s } from '@/ui/kit';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -33,7 +34,7 @@ function Info({ title, value, last }: { title: string; value: string; last?: boo
 
 export default function SettingsScreen() {
   const { t, pref, setPref, systemLang } = useI18n();
-  const { me, settings, updateSettings } = useApp();
+  const { me, email, guest, settings, updateSettings } = useApp();
   const shown = me ? (settings.showInitialsOnly ? me.name.split(' ').map((w) => w[0]).join('.') + '.' : me.name) : 'Marta R.';
 
   return (
@@ -69,6 +70,13 @@ export default function SettingsScreen() {
           <Text style={s.label}>{t('settings.languageNote', { name: LANG_NAMES[systemLang] })}</Text>
         </View>
         <Info title={t('settings.version')} value={`${Constants.expoConfig?.version ?? '–'} ${t('settings.prototype')}`} last />
+      </Section>
+
+      <Section title={t('settings.account')}>
+        <View style={{ paddingVertical: 14, gap: 10 }}>
+          <Text style={{ fontSize: 15, color: C.ink }}>{guest ? t('profile.guestBadge') : email}</Text>
+          <AccountActions />
+        </View>
       </Section>
     </Screen>
   );

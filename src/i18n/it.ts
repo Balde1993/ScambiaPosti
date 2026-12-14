@@ -300,6 +300,7 @@ export const it = {
   },
   settings: {
     title: 'Impostazioni',
+    account: 'Account',
     notifications: 'Notifiche',
     proposalsTitle: 'Proposte di scambio',
     proposalsBody: 'Quando qualcuno ti chiede il posto',

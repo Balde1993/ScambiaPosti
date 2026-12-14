@@ -1,8 +1,8 @@
-import { useState } from 'react';
 import { Pressable, Switch, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { errorText, useI18n } from '@/i18n';
+import { useI18n } from '@/i18n';
 import { useApp, type SeatPref } from '@/state/AppState';
+import { AccountActions } from '@/ui/AccountActions';
 import { BackButton, Button, C, Screen, Segmented, s } from '@/ui/kit';
 
 function Toggle({ title, body, value, onChange }: { title: string; body: string; value: boolean; onChange: (v: boolean) => void }) {
@@ -16,30 +16,10 @@ function Toggle({ title, body, value, onChange }: { title: string; body: string;
 
 export default function Profile() {
   const { t } = useI18n();
-  const { user, email, guest, me, pass, companion, settings, updateSettings, signOut, deleteAccount } = useApp();
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+  const { user, email, guest, me, pass, companion, settings, updateSettings } = useApp();
   const displayName = me?.name ?? user?.displayName ?? null;
   const name = displayName ?? email ?? t('profile.guestName');
   const initials = name.split(/[ .@]/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-  const leave = async () => {
-    setBusy(true);
-    await signOut();
-    router.replace('/login');
-  };
-  const remove = async () => {
-    setBusy(true);
-    setErr('');
-    try {
-      await deleteAccount();
-      router.replace('/login');
-    } catch (e) {
-      setErr(errorText(t, e));
-      setBusy(false);
-      setConfirmDelete(false);
-    }
-  };
 
   return (
     <Screen bg={C.blue} style={{ padding: 0, gap: 0 }}>
@@ -93,29 +73,9 @@ export default function Profile() {
           </View>
         ) : null}
 
-        {confirmDelete ? (
-          <Text accessibilityLiveRegion="polite" style={{ marginTop: 'auto', fontSize: 14, lineHeight: 20, color: C.ink }}>
-            {guest ? t('profile.guestLeaveWarning') : t('profile.deleteWarning')}
-          </Text>
-        ) : null}
-        {err ? <Text accessibilityLiveRegion="polite" style={{ color: '#c2321b', fontWeight: '600' }}>{err}</Text> : null}
-        {guest ? (
-          // A guest can't sign in again: signing out deletes the account, so it is confirmed first.
-          <View style={{ marginTop: confirmDelete ? 0 : 'auto', flexDirection: 'row', gap: 8 }}>
-            {confirmDelete ? <Button label={t('profile.cancel')} variant="outline" style={{ flex: 1 }} disabled={busy} onPress={() => setConfirmDelete(false)} /> : null}
-            <Button label={confirmDelete ? t('profile.guestLeaveConfirm') : t('profile.signOut')} variant={confirmDelete ? 'primary' : 'outline'} busy={busy}
-              style={{ flex: 1, borderColor: confirmDelete ? C.coral : '#f2b8ab' }}
-              onPress={() => (confirmDelete ? leave() : setConfirmDelete(true))} />
-          </View>
-        ) : (
-        <View style={{ marginTop: confirmDelete ? 0 : 'auto', flexDirection: 'row', gap: 8 }}>
-          <Button label={confirmDelete ? t('profile.cancel') : t('profile.signOut')} variant="outline" style={{ flex: 1 }} disabled={busy}
-            onPress={() => (confirmDelete ? setConfirmDelete(false) : leave())} />
-          <Button label={confirmDelete ? t('profile.deleteForever') : t('profile.deleteAccount')} variant={confirmDelete ? 'primary' : 'outline'} busy={busy && confirmDelete}
-            style={{ flex: 1, borderColor: confirmDelete ? C.coral : '#f2b8ab' }}
-            onPress={() => (confirmDelete ? remove() : setConfirmDelete(true))} />
+        <View style={{ marginTop: 'auto', paddingTop: 8 }}>
+          <AccountActions />
         </View>
-        )}
       </View>
     </Screen>
   );

@@ -298,6 +298,7 @@ export const en: Messages = {
   },
   settings: {
     title: 'Settings',
+    account: 'Account',
     notifications: 'Notifications',
     proposalsTitle: 'Swap requests',
     proposalsBody: 'When someone asks for your seat',
