@@ -303,6 +303,32 @@ export const it = {
   seatRows: {
     item: '{label} in {seat}',
   },
+  cabin: {
+    title: 'La cabina dall’alto',
+    config: 'Configurazione {config}, come su {examples}. La pianta della tua compagnia può essere un po’ diversa.',
+    guessed: 'Configurazione {config} ricostruita dai posti sulle carte d’imbarco: la cabina vera può essere diversa.',
+    front: 'Prua',
+    you: 'Tu',
+    legendMe: 'Tu',
+    legendMine: 'Le tue carte',
+    legendCompanion: 'Chi vuoi accanto',
+    legendProposed: 'Posto proposto',
+    legendApp: 'Sull’app',
+    legendOther: 'Altri posti',
+    tapHint: {
+      one: 'Tocca un posto per i dettagli. Su questo volo c’è {count} passeggero sull’app.',
+      other: 'Tocca un posto per i dettagli. Su questo volo ci sono {count} passeggeri sull’app.',
+    },
+    seatTitle: 'Posto {seat} · {type}',
+    seatMe: 'Il tuo posto.',
+    seatMine: '{name}: una delle tue carte.',
+    seatApp: '{name} è sull’app.',
+    seatCompanion: 'Chi vuoi accanto (non è sull’app).',
+    seatNobody: 'Nessuno dell’app: libero, o di chi non usa l’app.',
+    seatMove: 'Proposta: {name} {from} → {to}',
+    open: 'Vedi la cabina dall’alto',
+    openSeat: 'Vedi il posto nella cabina',
+  },
 };
 
 export type Messages = typeof it;

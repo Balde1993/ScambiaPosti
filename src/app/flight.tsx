@@ -60,6 +60,7 @@ export default function Flight() {
           : t('flight.cabin', { config: flight.cabin.config, examples: flight.cabin.examples })}
       </Text>
       {flight.demo ? <Text style={{ fontSize: 14, lineHeight: 20, color: C.mute }}>{t('flight.demoNote')}</Text> : null}
+      <Button label={t('cabin.open')} variant="outline" onPress={() => router.push('/cabin')} />
 
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         <Text style={{ flex: 1, fontSize: 15, lineHeight: 21, color: C.ink }}><Text style={{ fontWeight: '700' }}>{t('flight.willingTitle')}</Text>{t('flight.willingBody')}</Text>

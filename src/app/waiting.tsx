@@ -60,6 +60,7 @@ export default function Waiting() {
         <Card style={{ gap: 8 }}>
           <SeatRows flight={flight} rows={rows} highlights={[{ seat: me.seat, label: t('waiting.you'), color: C.coral }, { seat: friendSeat, label: companion ? companion.name.split(' ').map((w) => w[0]).join('') : '◆', color: C.blue }]} />
           <Text style={s.label}>{together ? t('waiting.sameRow') : t('waiting.distance', { me: me.seat, name: friendName, friend: friendSeat, count: distance })}</Text>
+          <Button label={t('cabin.open')} variant="outline" onPress={() => router.push('/cabin')} />
         </Card>
       </View>
 

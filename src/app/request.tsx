@@ -107,6 +107,7 @@ export default function Request() {
       <View style={{ marginTop: 'auto', gap: 10 }}>
         <Button label={t('request.accept', { seat: move.from })} variant="green" busy={busy} onPress={() => reply(true)} />
         <Button label={t('request.decline')} variant="outline" disabled={busy} onPress={() => reply(false)} />
+        <Button label={t('cabin.openSeat')} variant="ghost" disabled={busy} onPress={() => router.push({ pathname: '/cabin', params: { seat: move.to } })} />
         <P style={{ fontSize: 13, lineHeight: 19, color: C.mute, textAlign: 'center' }}>{t('request.footnote')}</P>
       </View>
     </Screen>
