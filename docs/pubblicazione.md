@@ -226,6 +226,34 @@ Il server non ha bisogno di chiavi per le push: le invia tramite il servizio di 
 
 In Expo Go le push dal server non arrivano (su Android di sicuro, su iPhone non è garantito): l'app usa allora le notifiche locali, solo mentre è aperta. Le push vere si provano con una build `preview`.
 
+**Accesso con Apple e Google.** Una volta sola:
+
+- **Apple** (solo iPhone): non serve altro. EAS attiva la funzione "Sign in with Apple" sull'identificativo dell'app alla prima build. Il server accetta i token per `it.scambiaposti.app`; in sviluppo anche quelli di Expo Go, dove l'accesso con Apple funziona già.
+- **Google**: su https://console.cloud.google.com crea un progetto (o usa quello di Firebase). In *API e servizi* → *Schermata consenso OAuth* inserisci nome dell'app, email di contatto e link all'informativa privacy. Poi in *Credenziali* → *Crea credenziali* → *ID client OAuth* creane tre:
+  1. **Web**: il suo ID è quello che il server controlla.
+  2. **iOS**, con bundle ID `it.scambiaposti.app`: ti dà un ID client iOS e uno "schema URL iOS" che inizia con `com.googleusercontent.apps.`.
+  3. **Android**, con package `it.scambiaposti.app` e l'impronta **SHA-1** del certificato: la trovi con `npx eas-cli@latest credentials` → Android. Quando pubblichi sul Play Store aggiungi un secondo client Android con la SHA-1 di "Firma dell'app" che trovi in Play Console.
+
+  Poi:
+  - in `app.json` sostituisci `com.googleusercontent.apps.SOSTITUISCI-CON-IOS-URL-SCHEME` con lo schema URL iOS;
+  - su EAS, per gli ambienti `development`, `preview` e `production`:
+
+    ```powershell
+    npx eas-cli@latest env:create --name EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID --value ID_CLIENT_WEB --environment production --visibility plaintext
+    ```
+
+    ```powershell
+    npx eas-cli@latest env:create --name EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID --value ID_CLIENT_IOS --environment production --visibility plaintext
+    ```
+
+  - nel `.env` del server: `GOOGLE_CLIENT_IDS=ID_CLIENT_WEB`.
+
+  Finché mancano questi valori il pulsante Google non compare. In Expo Go non compare mai: per provarlo serve una **build di sviluppo**, che si installa sul telefono come un'app e si collega a `npx expo start` come Expo Go:
+
+  ```powershell
+  npx eas-cli@latest build --profile development --platform ios
+  ```
+
 **Identificativi dell'app:** `it.scambiaposti.app`, sia per iOS (`ios.bundleIdentifier`) sia per Android (`android.package`) in `app.json`. **Si possono cambiare solo prima del primo caricamento sugli store**; dopo restano per sempre.
 
 **Build di prova da installare sui tuoi telefoni** (Android: file .apk; iPhone: serve registrare il dispositivo, EAS ti guida):

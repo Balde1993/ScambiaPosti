@@ -7,6 +7,7 @@ import {
 } from '@/api/client';
 import { useI18n } from '@/i18n';
 import { getPushToken, notifyNow } from '@/notify';
+import { signInWithApple, signInWithGoogle } from '@/auth/social';
 
 export type SeatPref = UserSettings['seatPref'];
 type Settings = UserSettings;
@@ -55,6 +56,8 @@ interface AppState {
   verifyLogin: (email: string, code: string) => Promise<{ isNew: boolean; merged: boolean }>;
   /** Signs in without email. Throws ApiError. */
   continueAsGuest: () => Promise<void>;
+  /** "Continue with Apple / Google". Null if the person cancelled. */
+  socialLogin: (provider: 'google' | 'apple') => Promise<{ isNew: boolean; merged: boolean } | null>;
   signOut: () => Promise<void>;
   /** Deletes the account on the server. Throws ApiError. */
   deleteAccount: () => Promise<void>;
@@ -222,6 +225,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     return { isNew: r.isNew, merged: !!r.merged };
   }, [user, token]);
 
+  const socialLogin = useCallback(async (provider: 'google' | 'apple') => {
+    const got = provider === 'apple' ? await signInWithApple() : await signInWithGoogle();
+    if (!got) return null;
+    const r = await api.socialLogin(provider, got.idToken, lang, got.name, user?.guest && token ? token : undefined);
+    await saveToken(r.token);
+    setToken(r.token);
+    setUser(r.user);
+    const { flight: f } = await api.currentFlight(r.token).catch(() => ({ flight: null }));
+    setFlight(f);
+    return { isNew: r.isNew, merged: !!r.merged };
+  }, [user, token, lang]);
+
   const continueAsGuest = useCallback(async () => {
     const r = await api.continueAsGuest(lang);
     await saveToken(r.token);
@@ -340,9 +355,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       myProposal,
       myMove: myProposal?.moves.find((m) => mine.some((p) => p.id === m.id) && !m.ok),
       paxById, paxLabel, searchPassengers,
-      startLogin, verifyLogin, continueAsGuest, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings,
+      startLogin, verifyLogin, continueAsGuest, socialLogin, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings,
     };
-  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, continueAsGuest, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings, searchPassengers, t]);
+  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, continueAsGuest, socialLogin, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings, searchPassengers, t]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -4,6 +4,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import type { DB } from './db.ts';
 import { isLocale, type Locale, type Mailer } from './mailer.ts';
 import { flush, isPushToken, MAX_DEVICES, type Pusher } from './push.ts';
+import { IdTokenError, type Identity, type VerifyIdToken } from './oidc.ts';
 import { leaveAllFlights, moveGuestFlights, registerFlightRoutes, syncUserSettings } from './flights.ts';
 
 /**
@@ -34,6 +35,8 @@ export interface Deps {
   ipOf?: (c: Context) => string;
   /** Sends push notifications. Without it, none are sent. */
   pusher?: Pusher;
+  /** Checks Google / Apple ID tokens. Without it, those sign-ins are refused. */
+  verifyIdToken?: VerifyIdToken;
 }
 
 export type AppEnv = { Variables: { user: User; tokenHash: string } };
@@ -114,7 +117,7 @@ const defaultIp = (c: Context) => {
   }
 };
 
-export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp, pusher }: Deps) {
+export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp, pusher, verifyIdToken }: Deps) {
   const app = new Hono<AppEnv>();
   // Push notifications queued while handling a request go out once it is done.
   app.use('*', async (_c, next) => {
@@ -247,29 +250,80 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     }
     db.prepare('DELETE FROM login_codes WHERE email = ?').run(email);
 
-    let userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as Row | undefined;
+    const userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as Row | undefined;
+    return c.json(completeSignIn(c, userRow, email, isLocale(row.locale) ? row.locale : 'it', t));
+  });
+
+  /**
+   * After proving who someone is (code by email, Google, Apple): the session for `userRow`, or a new
+   * account for `email`. With a guest's token, the guest gets that identity instead ("upgraded"),
+   * or, if it already has an account, the guest's flights move into it ("merged").
+   * `link` records the Google / Apple id on the account, so the next sign-in finds it directly.
+   */
+  const completeSignIn = (c: Context, existing: Row | undefined, email: string, locale: Locale, t: number,
+    extra: { link?: { column: 'google_sub' | 'apple_sub'; sub: string }; name?: string | null } = {}) => {
+    let userRow = existing;
+    const setLink = (id: string) => {
+      if (extra.link) db.prepare(`UPDATE users SET ${extra.link.column} = ? WHERE id = ?`).run(extra.link.sub, id);
+      if (extra.name) db.prepare('UPDATE users SET display_name = ? WHERE id = ? AND display_name IS NULL').run(extra.name, id);
+      return db.prepare('SELECT * FROM users WHERE id = ?').get(id) as Row;
+    };
     const guest = userOfRequest(c);
-    if (guest && guest.guest === 1) {
+    if (guest && guest.guest === 1 && String(guest.id) !== String(userRow?.id)) {
       const gid = String(guest.id);
       if (!userRow) {
         db.prepare('UPDATE users SET email = ?, guest = 0 WHERE id = ?').run(email, gid);
-        userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(gid) as Row;
-        return c.json({ token: newSession(gid, t), user: toUser(userRow), isNew: false, upgraded: true });
+        return { token: newSession(gid, t), user: toUser(setLink(gid)), isNew: false, upgraded: true };
       }
       const uid = String(userRow.id);
       moveGuestFlights(db, gid, uid, t);
       // The moved passengers follow the account's swap settings.
       syncUserSettings(db, uid, { willing: userRow.willing === 1, sameTypeOnly: userRow.same_type_only === 1 }, t);
       deleteUser(gid);
-      return c.json({ token: newSession(uid, t), user: toUser(userRow), isNew: false, merged: true });
+      return { token: newSession(uid, t), user: toUser(setLink(uid)), isNew: false, merged: true };
     }
     const isNew = !userRow;
     if (!userRow) {
       // A new account starts in the language the app was using when it signed up.
-      db.prepare('INSERT INTO users (id, email, locale, created_at) VALUES (?, ?, ?, ?)').run(randomUUID(), email, isLocale(row.locale) ? row.locale : 'it', t);
-      userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as Row;
+      const id = randomUUID();
+      db.prepare('INSERT INTO users (id, email, locale, created_at) VALUES (?, ?, ?, ?)').run(id, email, locale, t);
+      userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as Row;
     }
-    return c.json({ token: newSession(String(userRow.id), t), user: toUser(userRow), isNew });
+    const uid = String(userRow.id);
+    return { token: newSession(uid, t), user: toUser(setLink(uid)), isNew };
+  };
+
+  /**
+   * "Sign in with Google / Apple": the app sends the provider's ID token, checked here. The account
+   * is found by its Google / Apple id, else by the (verified) email, else created. With a guest's
+   * token, like the code by email: the guest is upgraded or merged.
+   */
+  app.post('/auth/social', async (c) => {
+    const b = await body(c);
+    const provider = b.provider;
+    if (provider !== 'google' && provider !== 'apple') return fail(c, 400, 'invalid_field', 'Provider non supportato.', { field: 'provider' });
+    if (typeof b.idToken !== 'string' || b.idToken.length > 8000) return fail(c, 400, 'invalid_field', 'Token mancante.', { field: 'idToken' });
+    if (!verifyIdToken) return fail(c, 400, 'social_unavailable', 'Accesso con Google o Apple non disponibile.');
+    let id: Identity;
+    try {
+      id = await verifyIdToken(provider, b.idToken);
+    } catch (e) {
+      if (e instanceof IdTokenError) return fail(c, 401, 'social_invalid', e.message);
+      console.error('Verifica token non riuscita:', e instanceof Error ? e.message : e);
+      return fail(c, 502, 'social_failed', 'Non riesco a verificare l’accesso adesso. Riprova tra poco.');
+    }
+    const t = now();
+    const locale: Locale = isLocale(b.locale) ? b.locale : 'it';
+    const column = provider === 'google' ? 'google_sub' : 'apple_sub';
+    // Apple gives the name only to the app, and only the first time.
+    const given = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 40) : null;
+    const name = id.name?.slice(0, 40) ?? given;
+    const bySub = db.prepare(`SELECT * FROM users WHERE ${column} = ?`).get(id.sub) as Row | undefined;
+    if (bySub) return c.json(completeSignIn(c, bySub, String(bySub.email), locale, t));
+    const email = id.emailVerified ? normEmail(id.email) : null;
+    if (!email) return fail(c, 400, 'social_no_email', 'Questo account non ci ha dato un’email verificata. Accedi con l’email.');
+    const byEmail = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as Row | undefined;
+    return c.json(completeSignIn(c, byEmail, email, locale, t, { link: { column, sub: id.sub }, name }));
   });
 
   // Everything below needs "Authorization: Bearer <token>".

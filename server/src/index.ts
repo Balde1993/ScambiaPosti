@@ -11,6 +11,7 @@ import { createApp } from './app.ts';
 import { openDb } from './db.ts';
 import { createMailer } from './mailer.ts';
 import { createPusher } from './push.ts';
+import { audiencesFromEnv, createIdTokenVerifier } from './oidc.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
@@ -31,7 +32,7 @@ const db = openDb(join(dataDir, 'scambiaposti.db'));
 // The logger must be registered before the routes, so it wraps the API app.
 const app = new Hono();
 app.use('*', logger());
-app.route('/', createApp({ db, mailer: createMailer(), secret: secret(), ipOf: clientIp, pusher: createPusher() }));
+app.route('/', createApp({ db, mailer: createMailer(), secret: secret(), ipOf: clientIp, pusher: createPusher(), verifyIdToken: createIdTokenVerifier({ audiences: audiencesFromEnv() }) }));
 
 /**
  * The client's address, for the limits per network. Behind a reverse proxy (Caddy) every request

@@ -127,6 +127,9 @@ export const api = {
    */
   verifyLogin: (email: string, code: string, guestToken?: string) =>
     request<{ token: string; user: User; isNew: boolean; upgraded?: boolean; merged?: boolean }>('POST', '/auth/verify', { token: guestToken, body: { email, code } }),
+  /** "Continue with Google / Apple": the provider's ID token, checked by the server. With a guest's token, like verifyLogin. */
+  socialLogin: (provider: 'google' | 'apple', idToken: string, locale: User['locale'], name: string | null, guestToken?: string) =>
+    request<{ token: string; user: User; isNew: boolean; upgraded?: boolean; merged?: boolean }>('POST', '/auth/social', { token: guestToken, body: { provider, idToken, locale, name } }),
   /** "Continue as guest": an account without email, kept only on this phone. */
   continueAsGuest: (locale: User['locale']) => request<{ token: string; user: User; isNew: boolean }>('POST', '/auth/guest', { body: { locale } }),
   me: (token: string) => request<{ user: User }>('GET', '/me', { token }),

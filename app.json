@@ -13,7 +13,8 @@
         "CFBundleAllowMixedLocalizations": true,
         "ITSAppUsesNonExemptEncryption": false
       },
-      "bundleIdentifier": "it.scambiaposti.app"
+      "bundleIdentifier": "it.scambiaposti.app",
+      "usesAppleSignIn": true
     },
     "locales": {
       "it": "./locales/it.json",
@@ -78,6 +79,13 @@
           "imageWidth": 200,
           "resizeMode": "contain",
           "backgroundColor": "#1747C9"
+        }
+      ],
+      "expo-apple-authentication",
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.SOSTITUISCI-CON-IOS-URL-SCHEME"
         }
       ]
     ]

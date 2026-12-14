@@ -87,6 +87,11 @@ export function openDb(path: string): DB {
   addColumn(db, 'flight_members', 'pass_hash', 'TEXT');
   // Guest accounts (no email yet): their email column holds a placeholder that is never a valid address.
   addColumn(db, 'users', 'guest', 'INTEGER NOT NULL DEFAULT 0');
+  // Accounts reached with "Sign in with Google / Apple": the provider's stable id.
+  addColumn(db, 'users', 'google_sub', 'TEXT');
+  addColumn(db, 'users', 'apple_sub', 'TEXT');
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub);
+           CREATE UNIQUE INDEX IF NOT EXISTS users_apple_sub ON users(apple_sub);`);
   // Devices that receive push notifications. Tied to the session: signing out stops them.
   db.exec(`
     CREATE TABLE IF NOT EXISTS push_tokens (

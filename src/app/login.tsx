@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import { appleAvailable, googleAvailable } from '@/auth/social';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ApiError } from '@/api/client';
 import { errorText, useI18n } from '@/i18n';
@@ -13,7 +15,10 @@ import { BackButton, Button, C, P, Screen, s } from '@/ui/kit';
  */
 export default function Login() {
   const { t } = useI18n();
-  const { startLogin, verifyLogin, continueAsGuest, guest } = useApp();
+  const { startLogin, verifyLogin, continueAsGuest, socialLogin, guest } = useApp();
+  const [apple, setApple] = useState(false);
+  const google = googleAvailable();
+  useEffect(() => { appleAvailable().then(setApple); }, []);
   const upgrading = useLocalSearchParams<{ upgrade?: string }>().upgrade === '1' && guest;
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [email, setEmail] = useState('');
@@ -66,6 +71,19 @@ export default function Login() {
     }
   };
 
+  const social = async (provider: 'google' | 'apple') => {
+    setErr('');
+    setBusy(true);
+    try {
+      const r = await socialLogin(provider);
+      if (!r) return setBusy(false); // cancelled
+      router.replace(upgrading ? '/profile' : r.isNew ? '/permission' : '/');
+    } catch (x) {
+      setErr(message(x));
+      setBusy(false);
+    }
+  };
+
   const asGuest = async () => {
     setErr('');
     setBusy(true);
@@ -95,6 +113,23 @@ export default function Login() {
       <View style={{ flex: 1, backgroundColor: C.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, gap: 12 }}>
         {step === 'email' ? (
           <>
+            {apple || google ? (
+              <>
+                {apple ? (
+                  <AppleAuthentication.AppleAuthenticationButton
+                    buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+                    buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                    cornerRadius={14} style={{ width: '100%', height: 52 }}
+                    onPress={() => { if (!busy) social('apple'); }} />
+                ) : null}
+                {google ? <Button label={t('login.google')} variant="outline" disabled={busy} onPress={() => social('google')} /> : null}
+                <View style={[s.row, { marginVertical: 4 }]} accessible={false}>
+                  <View style={{ flex: 1, height: 1, backgroundColor: C.line }} />
+                  <Text style={{ color: C.mute, fontSize: 13 }}>{t('login.orEmail')}</Text>
+                  <View style={{ flex: 1, height: 1, backgroundColor: C.line }} />
+                </View>
+              </>
+            ) : null}
             <Text nativeID="emailLabel" style={{ fontWeight: '600', fontSize: 15, color: C.ink }}>{t('login.emailLabel')}</Text>
             <TextInput accessibilityLabelledBy="emailLabel" value={email} onChangeText={setEmail} placeholder={t('login.emailPlaceholder')} placeholderTextColor="#8a97a8"
               keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" returnKeyType="next" onSubmitEditing={sendCode}
