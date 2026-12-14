@@ -36,7 +36,7 @@ function setup() {
       call: (method: string, path: string, b?: unknown) => call(method, path, b, token),
     };
   };
-  return { db, user, call, setNow: (ms: number) => { t = ms; } };
+  return { db, user, call, setNow: (ms: number) => { t = ms; }, sentTo: (email: string) => sent.filter((x) => x.to === email).at(-1)?.code };
 }
 
 test('flights need an account', async () => {
@@ -401,3 +401,77 @@ test('databases from before: one passenger per account is migrated', async () =>
   assert.deepEqual(pk, ['flight_id', 'pax_id']);
   assert.deepEqual({ ...(raw.prepare('SELECT * FROM flight_members').get() as object) }, { flight_id: 'F1', user_id: 'u1', pax_id: 7, joined_at: 1, pass_hash: 'h' });
 });
+
+/** A guest account ("continue as guest") with a client bound to its token. */
+async function guest(s: ReturnType<typeof setup>) {
+  const r = await s.call('POST', '/auth/guest', { locale: 'en' });
+  assert.equal(r.status, 200);
+  const token = r.json.token as string;
+  return {
+    token, user: r.json.user,
+    join: (barcode: string) => s.call('POST', '/flights/join', { barcode }, token),
+    current: async () => (await s.call('GET', '/flights/current', undefined, token)).json.flight,
+  };
+}
+
+test('guest: no email, can join a flight, signing out deletes the account and leaves the flight', async () => {
+  const s = setup();
+  const g = await guest(s);
+  assert.equal(g.user.guest, true);
+  assert.equal(g.user.email, null);
+  assert.equal(g.user.locale, 'en');
+  assert.equal((await g.join(pass('BIANCHI/ADA', '12A'))).status, 200);
+
+  const other = await s.user('ugo@b.it');
+  assert.equal((await other.join(pass('NERI/UGO', '20C'))).json.flight.pax.length, 2);
+
+  assert.equal((await s.call('POST', '/auth/logout', undefined, g.token)).status, 200);
+  assert.equal((await s.call('GET', '/me', undefined, g.token)).status, 401);
+  assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM users WHERE guest = 1').get()!.n, 0);
+  assert.equal((await other.current()).pax.length, 1, 'the guest left the flight');
+});
+
+test('guest: confirming a new email keeps the same account and its flight', async () => {
+  const s = setup();
+  const g = await guest(s);
+  await g.join(pass('BIANCHI/ADA', '12A'));
+  const v = await verifyAs(s, 'ada@b.it', g.token);
+  assert.equal(v.status, 200);
+  assert.equal(v.json.upgraded, true);
+  assert.equal(v.json.user.id, g.user.id);
+  assert.equal(v.json.user.guest, false);
+  assert.equal(v.json.user.email, 'ada@b.it');
+  // Signing out no longer deletes it, and the flight is still there.
+  await s.call('POST', '/auth/logout', undefined, v.json.token);
+  assert.equal((await s.call('GET', '/flights/current', undefined, g.token)).json.flight.me.seat, '12A');
+});
+
+test('guest: an email that already has an account takes over the guest\'s flights', async () => {
+  const s = setup();
+  const ada = await s.user('ada@b.it');
+  await ada.join(pass('BIANCHI/ADA', '12A'));
+  const g = await guest(s);
+  await g.join(pass('BIANCHI/ADA', '7C', { flight: '0200' }));
+  const v = await verifyAs(s, 'ada@b.it', g.token);
+  assert.equal(v.json.merged, true);
+  assert.notEqual(v.json.user.id, g.user.id);
+  assert.equal((await s.call('GET', '/me', undefined, g.token)).status, 401, 'the guest is gone');
+  const flights = s.db.prepare('SELECT COUNT(DISTINCT flight_id) AS n FROM flight_members WHERE user_id = ?').get(v.json.user.id)!.n;
+  assert.equal(flights, 2, 'the guest\'s flight moved to the account');
+});
+
+test('guest: creation is limited per network, and abandoned guests are cleaned up', async () => {
+  const s = setup();
+  for (let i = 0; i < 10; i++) assert.equal((await s.call('POST', '/auth/guest', {})).status, 200);
+  assert.equal((await s.call('POST', '/auth/guest', {})).status, 429);
+  // 61 days later every session has expired: the next guest sign-in removes them.
+  s.setNow(new Date(2026, 11, 10, 10).getTime() + 61 * 24 * 3600_000);
+  assert.equal((await s.call('POST', '/auth/guest', {})).status, 200);
+  assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM users WHERE guest = 1').get()!.n, 1);
+});
+
+/** Confirms the latest code sent to `email`, as the holder of `token`. */
+async function verifyAs(s: ReturnType<typeof setup>, email: string, token: string) {
+  assert.equal((await s.call('POST', '/auth/start', { email })).status, 200);
+  return s.call('POST', '/auth/verify', { email, code: s.sentTo(email)! }, token);
+}

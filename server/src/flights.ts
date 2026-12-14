@@ -159,19 +159,36 @@ function removeMine(db: DB, st: FlightState, flightId: string, userId: string, i
   }
 }
 
-/** Removes the user from every flight (account deletion): their proposals are cancelled and recomputed. */
+const flightsOf = (db: DB, userId: string) =>
+  (db.prepare('SELECT DISTINCT flight_id FROM flight_members WHERE user_id = ?').all(userId) as { flight_id: string }[]).map((r) => r.flight_id);
+
+/** Takes all of the user's passengers off one flight: their proposals are cancelled and recomputed. */
+function leaveFlight(db: DB, flightId: string, userId: string, t: number) {
+  tx(db, () => {
+    const row = loadRow(db, flightId);
+    if (row) {
+      const st = loadState(row);
+      removeMine(db, st, row.id, userId, myPax(db, st, row.id, userId).map((r) => r.id));
+      save(db, row.id, st, t);
+    }
+    db.prepare('DELETE FROM flight_members WHERE flight_id = ? AND user_id = ?').run(flightId, userId);
+  });
+}
+
+/** Removes the user from every flight (account deletion). */
 export function leaveAllFlights(db: DB, userId: string, t: number) {
-  const flights = db.prepare('SELECT DISTINCT flight_id FROM flight_members WHERE user_id = ?').all(userId) as { flight_id: string }[];
-  for (const f of flights) {
-    tx(db, () => {
-      const row = loadRow(db, f.flight_id);
-      if (row) {
-        const st = loadState(row);
-        removeMine(db, st, row.id, userId, myPax(db, st, row.id, userId).map((r) => r.id));
-        save(db, row.id, st, t);
-      }
-      db.prepare('DELETE FROM flight_members WHERE flight_id = ? AND user_id = ?').run(f.flight_id, userId);
-    });
+  for (const f of flightsOf(db, userId)) leaveFlight(db, f, userId, t);
+}
+
+/**
+ * A guest signs in with an email that already has an account: the guest's passengers move to that
+ * account, except on flights where the account already has passengers of its own (those stay).
+ */
+export function moveGuestFlights(db: DB, guestId: string, userId: string, t: number) {
+  const owned = new Set(flightsOf(db, userId));
+  for (const f of flightsOf(db, guestId)) {
+    if (owned.has(f)) leaveFlight(db, f, guestId, t);
+    else db.prepare('UPDATE flight_members SET user_id = ? WHERE flight_id = ? AND user_id = ?').run(userId, f, guestId);
   }
 }
 

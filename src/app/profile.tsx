@@ -16,12 +16,12 @@ function Toggle({ title, body, value, onChange }: { title: string; body: string;
 
 export default function Profile() {
   const { t } = useI18n();
-  const { user, email, me, pass, companion, settings, updateSettings, signOut, deleteAccount } = useApp();
+  const { user, email, guest, me, pass, companion, settings, updateSettings, signOut, deleteAccount } = useApp();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const displayName = me?.name ?? user?.displayName ?? null;
-  const name = displayName ?? email ?? '';
+  const name = displayName ?? email ?? t('profile.guestName');
   const initials = name.split(/[ .@]/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   const leave = async () => {
     setBusy(true);
@@ -58,7 +58,7 @@ export default function Profile() {
           </View>
           <View style={{ flex: 1 }}>
             <Text accessibilityRole="header" style={{ color: C.white, fontSize: 28, fontWeight: '800' }}>{displayName ?? t('profile.fallbackName')}</Text>
-            <Text style={{ color: C.white, opacity: 0.9, fontSize: 15 }}>{email}</Text>
+            <Text style={{ color: C.white, opacity: 0.9, fontSize: 15 }}>{guest ? t('profile.guestBadge') : email}</Text>
           </View>
         </View>
         {pass && me ? (
@@ -67,6 +67,14 @@ export default function Profile() {
       </View>
 
       <View style={{ flex: 1, backgroundColor: C.white, padding: 20, gap: 14 }}>
+        {guest ? (
+          <View style={{ backgroundColor: C.coralSoft, borderRadius: 14, padding: 14, gap: 10 }}>
+            <Text style={{ fontSize: 15, lineHeight: 21, color: C.ink }}>
+              <Text style={{ fontWeight: '700' }}>{t('profile.guestTitle')}</Text>{'\n'}{t('profile.guestBody')}
+            </Text>
+            <Button label={t('profile.addEmail')} onPress={() => router.push('/login?upgrade=1')} />
+          </View>
+        ) : null}
         <Text accessibilityRole="header" style={{ fontSize: 20, fontWeight: '800', color: C.ink }}>{t('profile.seatPref')}</Text>
         <Segmented<SeatPref> label={t('profile.seatPref')} value={settings.seatPref} onChange={(v) => updateSettings({ seatPref: v })}
           options={[{ id: 'finestrino', label: t('profile.prefWindow') }, { id: 'corridoio', label: t('profile.prefAisle') }, { id: 'indifferente', label: t('profile.prefAny') }]} />
@@ -87,10 +95,19 @@ export default function Profile() {
 
         {confirmDelete ? (
           <Text accessibilityLiveRegion="polite" style={{ marginTop: 'auto', fontSize: 14, lineHeight: 20, color: C.ink }}>
-            {t('profile.deleteWarning')}
+            {guest ? t('profile.guestLeaveWarning') : t('profile.deleteWarning')}
           </Text>
         ) : null}
         {err ? <Text accessibilityLiveRegion="polite" style={{ color: '#c2321b', fontWeight: '600' }}>{err}</Text> : null}
+        {guest ? (
+          // A guest can't sign in again: signing out deletes the account, so it is confirmed first.
+          <View style={{ marginTop: confirmDelete ? 0 : 'auto', flexDirection: 'row', gap: 8 }}>
+            {confirmDelete ? <Button label={t('profile.cancel')} variant="outline" style={{ flex: 1 }} disabled={busy} onPress={() => setConfirmDelete(false)} /> : null}
+            <Button label={confirmDelete ? t('profile.guestLeaveConfirm') : t('profile.signOut')} variant={confirmDelete ? 'primary' : 'outline'} busy={busy}
+              style={{ flex: 1, borderColor: confirmDelete ? C.coral : '#f2b8ab' }}
+              onPress={() => (confirmDelete ? leave() : setConfirmDelete(true))} />
+          </View>
+        ) : (
         <View style={{ marginTop: confirmDelete ? 0 : 'auto', flexDirection: 'row', gap: 8 }}>
           <Button label={confirmDelete ? t('profile.cancel') : t('profile.signOut')} variant="outline" style={{ flex: 1 }} disabled={busy}
             onPress={() => (confirmDelete ? setConfirmDelete(false) : leave())} />
@@ -98,6 +115,7 @@ export default function Profile() {
             style={{ flex: 1, borderColor: confirmDelete ? C.coral : '#f2b8ab' }}
             onPress={() => (confirmDelete ? remove() : setConfirmDelete(true))} />
         </View>
+        )}
       </View>
     </Screen>
   );

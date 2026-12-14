@@ -3,11 +3,15 @@ import { Hono, type Context } from 'hono';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { DB } from './db.ts';
 import { isLocale, type Locale, type Mailer } from './mailer.ts';
-import { leaveAllFlights, registerFlightRoutes, syncUserSettings } from './flights.ts';
+import { leaveAllFlights, moveGuestFlights, registerFlightRoutes, syncUserSettings } from './flights.ts';
 
 /**
  * Sign-up and sign-in are one flow: the user types an email, receives a 6-digit code,
  * and confirming it creates the account if it does not exist yet. No passwords.
+ *
+ * "Continue as guest" creates an account without email. It lives only on that phone: signing out
+ * deletes it. Confirming an email later turns it into a normal account (or moves its flights into
+ * the account that email already has).
  */
 
 export const CODE_TTL_MS = 10 * 60_000;
@@ -16,6 +20,7 @@ export const MAX_ATTEMPTS = 5;
 export const MAX_SENDS_PER_EMAIL_HOUR = 5;
 export const MAX_SENDS_PER_IP_HOUR = 20;
 export const SESSION_TTL_MS = 60 * 24 * 3600_000;
+export const MAX_GUESTS_PER_IP_HOUR = 10;
 const HOUR = 3600_000;
 
 export interface Deps {
@@ -35,7 +40,10 @@ const SEAT_PREFS: SeatPref[] = ['finestrino', 'corridoio', 'indifferente'];
 
 export interface User {
   id: string;
-  email: string;
+  /** Null for a guest. */
+  email: string | null;
+  /** Account without email, created with "continue as guest". */
+  guest: boolean;
   displayName: string | null;
   /** Language for emails and notifications. */
   locale: Locale;
@@ -68,7 +76,8 @@ type Row = Record<string, string | number | null>;
 function toUser(r: Row): User {
   return {
     id: String(r.id),
-    email: String(r.email),
+    email: r.guest === 1 ? null : String(r.email),
+    guest: r.guest === 1,
     displayName: r.display_name === null ? null : String(r.display_name),
     locale: isLocale(r.locale) ? r.locale : 'it',
     createdAt: Number(r.created_at),
@@ -155,7 +164,52 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     return c.json({ ok: true, expiresIn: CODE_TTL_MS / 1000, resendAfter: RESEND_AFTER_MS / 1000 });
   });
 
-  /** Step 2: check the code. Creates the account on first sign-in and returns a session token. */
+  const newSession = (userId: string, t: number) => {
+    const token = randomBytes(32).toString('base64url');
+    db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?)')
+      .run(sha256(token), userId, t, t + SESSION_TTL_MS, t);
+    return token;
+  };
+
+  /** The signed-in user of a request, if its token is valid (for routes where signing in is optional). */
+  const userOfRequest = (c: Context): Row | undefined => {
+    const m = /^Bearer (\S+)$/.exec(c.req.header('Authorization') ?? '');
+    if (!m) return undefined;
+    return db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?').get(sha256(m[1]), now()) as Row | undefined;
+  };
+
+  const deleteUser = (id: string) => {
+    // First leave every flight, so proposals involving this person are cancelled for the others.
+    leaveAllFlights(db, id, now());
+    db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  };
+
+  /** "Continue as guest": an account without email, limited per network to stop mass creation. */
+  app.post('/auth/guest', async (c) => {
+    const b = await body(c);
+    const locale: Locale = isLocale(b.locale) ? b.locale : 'it';
+    const t = now();
+    const ip = ipOf(c);
+    db.prepare('DELETE FROM send_log WHERE at < ?').run(t - HOUR);
+    const n = Number((db.prepare('SELECT COUNT(*) AS n FROM send_log WHERE key = ?').get(`g:${ip}`) as Row).n);
+    if (n >= MAX_GUESTS_PER_IP_HOUR) return fail(c, 429, 'guest_rate_limited', 'Troppi accessi come ospite da questa rete. Riprova tra un’ora.');
+    // Guests whose sessions have all expired can never come back: remove them.
+    const stale = db.prepare(`SELECT id FROM users u WHERE guest = 1 AND created_at < ?
+      AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?)`).all(t - HOUR, t) as Row[];
+    for (const r of stale) deleteUser(String(r.id));
+
+    const id = randomUUID();
+    db.prepare('INSERT INTO users (id, email, guest, locale, created_at) VALUES (?, ?, 1, ?, ?)').run(id, `guest:${id}`, locale, t);
+    db.prepare('INSERT INTO send_log (key, at) VALUES (?, ?)').run(`g:${ip}`, t);
+    const token = newSession(id, t);
+    return c.json({ token, user: toUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id) as Row), isNew: true });
+  });
+
+  /**
+   * Step 2: check the code. Creates the account on first sign-in and returns a session token.
+   * Sent with a guest's token, it gives that guest an email instead ("upgraded"), or, if the email
+   * already has an account, moves the guest's flights into it and deletes the guest ("merged").
+   */
   app.post('/auth/verify', async (c) => {
     const b = await body(c);
     const email = normEmail(b.email);
@@ -183,16 +237,28 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
     db.prepare('DELETE FROM login_codes WHERE email = ?').run(email);
 
     let userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as Row | undefined;
+    const guest = userOfRequest(c);
+    if (guest && guest.guest === 1) {
+      const gid = String(guest.id);
+      if (!userRow) {
+        db.prepare('UPDATE users SET email = ?, guest = 0 WHERE id = ?').run(email, gid);
+        userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(gid) as Row;
+        return c.json({ token: newSession(gid, t), user: toUser(userRow), isNew: false, upgraded: true });
+      }
+      const uid = String(userRow.id);
+      moveGuestFlights(db, gid, uid, t);
+      // The moved passengers follow the account's swap settings.
+      syncUserSettings(db, uid, { willing: userRow.willing === 1, sameTypeOnly: userRow.same_type_only === 1 }, t);
+      deleteUser(gid);
+      return c.json({ token: newSession(uid, t), user: toUser(userRow), isNew: false, merged: true });
+    }
     const isNew = !userRow;
     if (!userRow) {
       // A new account starts in the language the app was using when it signed up.
       db.prepare('INSERT INTO users (id, email, locale, created_at) VALUES (?, ?, ?, ?)').run(randomUUID(), email, isLocale(row.locale) ? row.locale : 'it', t);
       userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as Row;
     }
-    const token = randomBytes(32).toString('base64url');
-    db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?)')
-      .run(sha256(token), String(userRow.id), t, t + SESSION_TTL_MS, t);
-    return c.json({ token, user: toUser(userRow), isNew });
+    return c.json({ token: newSession(String(userRow.id), t), user: toUser(userRow), isNew });
   });
 
   // Everything below needs "Authorization: Bearer <token>".
@@ -255,15 +321,21 @@ export function createApp({ db, mailer, secret, now = Date.now, ipOf = defaultIp
   /** Delete the account and everything linked to it (sessions cascade). */
   app.delete('/me', (c) => {
     const u = c.get('user');
-    // First leave every flight, so proposals involving this person are cancelled for the others.
-    leaveAllFlights(db, u.id, now());
-    db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
-    db.prepare('DELETE FROM login_codes WHERE email = ?').run(u.email);
+    deleteUser(u.id);
+    if (u.email) db.prepare('DELETE FROM login_codes WHERE email = ?').run(u.email);
     return c.json({ ok: true });
   });
 
-  /** Ends only this device's session. Always succeeds, even with an unknown token. */
+  /**
+   * Ends only this device's session. Always succeeds, even with an unknown token.
+   * A guest has no way to sign in again, so signing out deletes the guest account.
+   */
   app.post('/auth/logout', (c) => {
+    const u = userOfRequest(c);
+    if (u && u.guest === 1) {
+      deleteUser(String(u.id));
+      return c.json({ ok: true });
+    }
     const th = c.get('tokenHash');
     if (th) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(th);
     return c.json({ ok: true });

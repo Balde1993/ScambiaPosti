@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { ApiError } from '@/api/client';
 import { errorText, useI18n } from '@/i18n';
 import { useApp } from '@/state/AppState';
-import { Button, C, P, Screen, s } from '@/ui/kit';
+import { BackButton, Button, C, P, Screen, s } from '@/ui/kit';
 
 /**
  * Sign-up and sign-in in one flow: email → 6-digit code → in.
  * The first successful code creates the account on the server.
+ * Or "continue as guest", without email. A guest comes back here with `?upgrade=1` to add an email.
  */
 export default function Login() {
   const { t } = useI18n();
-  const { startLogin, verifyLogin } = useApp();
+  const { startLogin, verifyLogin, continueAsGuest, guest } = useApp();
+  const upgrading = useLocalSearchParams<{ upgrade?: string }>().upgrade === '1' && guest;
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -56,7 +58,7 @@ export default function Login() {
     setBusy(true);
     try {
       const { isNew } = await verifyLogin(email.trim(), code);
-      router.replace(isNew ? '/permission' : '/');
+      router.replace(upgrading ? '/profile' : isNew ? '/permission' : '/');
     } catch (x) {
       setErr(message(x));
       if (x instanceof ApiError && (x.code === 'too_many_attempts' || x.code === 'code_expired')) setCode('');
@@ -64,9 +66,22 @@ export default function Login() {
     }
   };
 
+  const asGuest = async () => {
+    setErr('');
+    setBusy(true);
+    try {
+      await continueAsGuest();
+      router.replace('/permission');
+    } catch (x) {
+      setErr(message(x));
+      setBusy(false);
+    }
+  };
+
   return (
     <Screen bg={C.blue} style={{ padding: 0, gap: 0 }}>
       <View style={{ padding: 20, paddingTop: 28, gap: 18 }}>
+        {upgrading ? <BackButton light /> : null}
         <View style={s.row}>
           <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: C.white, flexDirection: 'row', gap: 3, padding: 8 }} accessible={false}>
             <View style={{ flex: 1, backgroundColor: C.blue, borderRadius: 3 }} />
@@ -74,7 +89,8 @@ export default function Login() {
           </View>
           <Text style={{ color: C.white, fontSize: 22, fontWeight: '800' }}>Scambiaposti</Text>
         </View>
-        <Text accessibilityRole="header" style={{ color: C.white, fontSize: 36, lineHeight: 39, fontWeight: '800' }}>{t('login.tagline')}</Text>
+        <Text accessibilityRole="header" style={{ color: C.white, fontSize: 36, lineHeight: 39, fontWeight: '800' }}>{upgrading ? t('login.upgradeTitle') : t('login.tagline')}</Text>
+        {upgrading ? <Text style={{ color: C.white, fontSize: 16, lineHeight: 23 }}>{t('login.upgradeBody')}</Text> : null}
       </View>
       <View style={{ flex: 1, backgroundColor: C.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, gap: 12 }}>
         {step === 'email' ? (
@@ -87,6 +103,17 @@ export default function Login() {
             {err ? <Text accessibilityLiveRegion="polite" style={{ color: '#c2321b', fontWeight: '600' }}>{err}</Text> : null}
             <Button label={t('login.sendCode')} busy={busy} onPress={sendCode} />
             <P style={{ fontSize: 13, lineHeight: 19, color: C.mute }}>{t('login.noPassword')}</P>
+            {upgrading ? null : (
+              <>
+                <View style={[s.row, { marginVertical: 4 }]} accessible={false}>
+                  <View style={{ flex: 1, height: 1, backgroundColor: C.line }} />
+                  <Text style={{ color: C.mute, fontSize: 13 }}>{t('login.or')}</Text>
+                  <View style={{ flex: 1, height: 1, backgroundColor: C.line }} />
+                </View>
+                <Button label={t('login.guest')} variant="outline" disabled={busy} onPress={asGuest} />
+                <P style={{ fontSize: 13, lineHeight: 19, color: C.mute }}>{t('login.guestNote')}</P>
+              </>
+            )}
           </>
         ) : (
           <>

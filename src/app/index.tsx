@@ -21,10 +21,10 @@ export default function Home() {
       </View>
     );
   }
-  if (!email) return <Redirect href="/login" />;
+  if (!user) return <Redirect href="/login" />;
 
   const name = me?.name ?? user?.displayName ?? null;
-  const initials = (name ?? email).split(/[ .@]/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const initials = (name ?? email ?? t('profile.guestName')).split(/[ .@]/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: C.blue }} edges={['top']}>

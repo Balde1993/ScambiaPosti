@@ -6,7 +6,10 @@ import type { Cabin } from '@shared/cabin';
 /** Mirrors the server's User (server/src/app.ts). */
 export interface User {
   id: string;
-  email: string;
+  /** Null for a guest. */
+  email: string | null;
+  /** Account without email ("continue as guest"): signing out deletes it. */
+  guest: boolean;
   displayName: string | null;
   /** Language of emails and notifications: kept in step with the app's language. */
   locale: 'it' | 'en';
@@ -110,7 +113,14 @@ async function request<T>(method: string, path: string, opts: { body?: unknown; 
 
 export const api = {
   startLogin: (email: string, locale: User['locale']) => request<{ ok: true; expiresIn: number; resendAfter: number }>('POST', '/auth/start', { body: { email, locale } }),
-  verifyLogin: (email: string, code: string) => request<{ token: string; user: User; isNew: boolean }>('POST', '/auth/verify', { body: { email, code } }),
+  /**
+   * With a guest's token, the email is added to that guest (`upgraded`), or the guest's flights move
+   * into the account the email already has (`merged`).
+   */
+  verifyLogin: (email: string, code: string, guestToken?: string) =>
+    request<{ token: string; user: User; isNew: boolean; upgraded?: boolean; merged?: boolean }>('POST', '/auth/verify', { token: guestToken, body: { email, code } }),
+  /** "Continue as guest": an account without email, kept only on this phone. */
+  continueAsGuest: (locale: User['locale']) => request<{ token: string; user: User; isNew: boolean }>('POST', '/auth/guest', { body: { locale } }),
   me: (token: string) => request<{ user: User }>('GET', '/me', { token }),
   updateMe: (token: string, patch: Partial<UserSettings> & { displayName?: string | null; locale?: User['locale'] }) => request<{ user: User }>('PATCH', '/me', { token, body: patch }),
   logout: (token: string) => request<{ ok: true }>('POST', '/auth/logout', { token }),

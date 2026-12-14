@@ -85,6 +85,8 @@ export function openDb(path: string): DB {
   addColumn(db, 'login_codes', 'locale', "TEXT NOT NULL DEFAULT 'it'");
   // Keyed hash of the boarding pass (flight, name, booking code): recognises the same pass on another account.
   addColumn(db, 'flight_members', 'pass_hash', 'TEXT');
+  // Guest accounts (no email yet): their email column holds a placeholder that is never a valid address.
+  addColumn(db, 'users', 'guest', 'INTEGER NOT NULL DEFAULT 0');
   return db;
 }
 

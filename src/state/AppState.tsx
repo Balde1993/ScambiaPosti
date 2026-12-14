@@ -25,6 +25,8 @@ interface AppState {
   authReady: boolean;
   user: User | null;
   email: string | null;
+  /** Signed in as a guest (no email): signing out deletes the account. */
+  guest: boolean;
   pass: BoardingPass | null;
   settings: Settings;
   /** My flight as the server sees it, or null before joining one. */
@@ -43,7 +45,9 @@ interface AppState {
   /** Emails a 6-digit code. Throws ApiError. */
   startLogin: (email: string) => Promise<{ resendAfter: number }>;
   /** Checks the code; creates the account on first sign-in. Throws ApiError. */
-  verifyLogin: (email: string, code: string) => Promise<{ isNew: boolean }>;
+  verifyLogin: (email: string, code: string) => Promise<{ isNew: boolean; merged: boolean }>;
+  /** Signs in without email. Throws ApiError. */
+  continueAsGuest: () => Promise<void>;
   signOut: () => Promise<void>;
   /** Deletes the account on the server. Throws ApiError. */
   deleteAccount: () => Promise<void>;
@@ -174,15 +178,24 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     return { resendAfter: r.resendAfter };
   }, [lang]);
 
+  /** As a guest, confirming an email keeps (or moves) what the guest did. */
   const verifyLogin = useCallback(async (email: string, code: string) => {
-    const r = await api.verifyLogin(email, code);
+    const r = await api.verifyLogin(email, code, user?.guest && token ? token : undefined);
     await saveToken(r.token);
     setToken(r.token);
     setUser(r.user);
     const { flight: f } = await api.currentFlight(r.token).catch(() => ({ flight: null }));
     setFlight(f);
-    return { isNew: r.isNew };
-  }, []);
+    return { isNew: r.isNew, merged: !!r.merged };
+  }, [user, token]);
+
+  const continueAsGuest = useCallback(async () => {
+    const r = await api.continueAsGuest(lang);
+    await saveToken(r.token);
+    setToken(r.token);
+    setUser(r.user);
+    setFlight(null);
+  }, [lang]);
 
   const signOut = useCallback(async () => {
     if (token) await api.logout(token).catch(() => {});
@@ -278,14 +291,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const myProposal = flight?.proposal ?? undefined;
     const mine = flight?.mine ?? [];
     return {
-      authReady, user, email: user?.email ?? null, pass, settings, flight, me, mine, companion,
+      authReady, user, email: user?.email ?? null, guest: !!user?.guest, pass, settings, flight, me, mine, companion,
       companionSeat: me?.pref?.kind === 'seat' ? me.pref.seat : null,
       myProposal,
       myMove: myProposal?.moves.find((m) => mine.some((p) => p.id === m.id) && !m.ok),
       paxById,
-      startLogin, verifyLogin, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings,
+      startLogin, verifyLogin, continueAsGuest, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings,
     };
-  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings]);
+  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, continueAsGuest, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
