@@ -47,7 +47,8 @@ export default function Cabin() {
       for (const mv of myProposal.moves) {
         if (m.has(mv.to)) continue;
         const own = mine.some((p) => p.id === mv.id);
-        m.set(mv.to, { label: nameInitials(paxById(mv.id)?.name ?? '?'), color: own ? C.coral : OTHERS, dashed: true });
+        const n = paxById(mv.id)?.name;
+        m.set(mv.to, { label: n ? nameInitials(n) : '•', color: own ? C.coral : OTHERS, dashed: true });
       }
     }
     return { marks: m, taken: new Set(flight.pax.map((p) => p.seat)) };
@@ -69,11 +70,13 @@ export default function Cabin() {
     const own = mine.find((p) => p.seat === seat);
     const pax = flight.pax.find((p) => p.seat === seat);
     if (own) lines.push(own.id === me.id ? t('cabin.seatMe') : t('cabin.seatMine', { name: own.name }));
-    else if (pax) lines.push(t('cabin.seatApp', { name: pax.name }));
+    else if (pax) lines.push(pax.name ? t('cabin.seatApp', { name: pax.name }) : t('cabin.seatAppAnon'));
     else if (seat === companionSeat) lines.push(t('cabin.seatCompanion'));
     else lines.push(t('cabin.seatNobody'));
     for (const mv of myProposal && !flight.group?.together ? myProposal.moves : []) {
-      if (mv.from === seat || mv.to === seat) lines.push(t('cabin.seatMove', { name: paxById(mv.id)?.name ?? '…', from: mv.from, to: mv.to }));
+      if (mv.from !== seat && mv.to !== seat) continue;
+      const n = paxById(mv.id)?.name;
+      lines.push(n ? t('cabin.seatMove', { name: n, from: mv.from, to: mv.to }) : t('cabin.seatMoveAnon', { from: mv.from, to: mv.to }));
     }
     return lines;
   };

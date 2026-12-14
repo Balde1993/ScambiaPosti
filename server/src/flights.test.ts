@@ -64,7 +64,10 @@ test('demo flight: sample pass joins a flight full of bots, and a bot answer can
   assert.ok(f.pax.filter((p: any) => !p.bot).length === 1, 'only Marta is a real person');
   assert.equal((await marta.current()).id, f.id);
 
-  const luca = f.pax.find((p: any) => p.name === 'Luca R.');
+  assert.ok(f.pax.every((p: any) => p.name === null || p.id === f.me.id), 'strangers have no name');
+  const found = (await marta.call('GET', `/flights/${f.id}/search?q=luc`)).json.results;
+  const luca = found.find((p: any) => p.name === 'Luca R.');
+  assert.equal(luca.seat, '31B');
   const c = (await marta.companion(f.id, { paxId: luca.id })).json.flight;
   assert.ok(c.proposal, 'a swap is proposed');
   const ask = c.proposal.moves.find((m: any) => !m.ok);
@@ -508,4 +511,28 @@ test('demo: Leo\'s sample pass is added to Marta\'s demo flight', async () => {
   const r = await m.join(leo, { add: true, flightId: f.id });
   assert.equal(r.status, 200);
   assert.deepEqual(r.json.flight.mine.map((p: any) => p.seat).sort(), ['14C', '27E']);
+});
+
+test('privacy: strangers in a swap have no name; my group does; search needs 2 letters and returns few', async () => {
+  const s = setup();
+  const anna = await s.user('anna@b.it');
+  const bruno = await s.user('bruno@b.it');
+  const carla = await s.user('carla@b.it');
+  const fa = (await anna.join(pass('BIANCHI/ANNA', '14C'))).json.flight;
+  await bruno.join(pass('NERI/BRUNO', '31C'));
+  const fc = (await carla.join(pass('VERDI/CARLA', '31B'))).json.flight;
+  // Carla wants to sit with Anna: Bruno (31C) is asked to move to 14C... or Anna to move; either way:
+  await carla.companion(fc.id, { paxId: fa.me.id });
+  const seen = (who: any) => who.current().then((f: any) => Object.fromEntries(f.pax.map((p: any) => [p.seat, p.name])));
+  assert.deepEqual(await seen(anna), { '14C': 'Anna B.', '31B': 'Carla V.', '31C': null }, 'Anna knows Carla, not Bruno');
+  assert.deepEqual(await seen(bruno), { '14C': null, '31B': null, '31C': 'Bruno N.' }, 'Bruno sees no names');
+  const fb = await bruno.current();
+  assert.ok(fb.proposal, 'Bruno is part of the proposal...');
+  assert.ok(fb.pax.filter((p: any) => fb.proposal.members.includes(p.id)).every((p: any) => p.name === null), '...without the names of who asked');
+
+  const search = (q: string) => bruno.call('GET', `/flights/${fb.id}/search?q=${q}`).then((r) => r.json.results);
+  assert.deepEqual(await search('a'), [], 'one letter: nothing');
+  assert.deepEqual((await search('car')).map((p: any) => p.name), ['Carla V.']);
+  assert.deepEqual(await search('arla'), [], 'only the start of a name or surname');
+  assert.deepEqual(await search('bru'), [], 'not myself');
 });

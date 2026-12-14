@@ -44,7 +44,8 @@ export interface FlightView {
   me: { id: number; name: string; seat: string; pref: Pref; willing: boolean };
   /** Every passenger this account holds on the flight (own pass + companions'), `me` first. */
   mine: { id: number; name: string; seat: string; pref: Pref; willing: boolean }[];
-  pax: { id: number; name: string; seat: string; bot: boolean }[];
+  /** Everyone on the flight. `name` only for people travelling with me; null for strangers (privacy). */
+  pax: { id: number; name: string | null; seat: string; bot: boolean }[];
   /** The open proposal that involves me, if any. */
   proposal: Proposal | null;
   group: { members: number[]; anchors: string[]; together: boolean; waiting: Waiting | null } | null;
@@ -134,6 +135,9 @@ export const api = {
   /** A picture of the pass (base64 JPEG): the server finds and reads the barcode, then discards the picture. */
   joinFlightFromImage: (token: string, imageBase64: string, opts: JoinOpts = {}) =>
     request<F & { barcode: string }>('POST', '/flights/join-image', { token, body: { image: imageBase64, ...opts }, timeoutMs: 45_000 }),
+  /** Search the person I travel with by name: a few matches for 2+ letters. */
+  searchPassengers: (token: string, flightId: string, q: string) =>
+    request<{ results: { id: number; name: string; seat: string }[] }>('GET', `/flights/${encodeURIComponent(flightId)}/search?q=${encodeURIComponent(q)}`, { token }),
   /** Takes one of my passengers off the flight. */
   removePassenger: (token: string, flightId: string, paxId: number) =>
     request<{ flight: FlightView | null }>('DELETE', `/flights/${encodeURIComponent(flightId)}/passengers/${paxId}`, { token }),

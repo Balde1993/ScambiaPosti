@@ -24,6 +24,8 @@ import { MAX_IMAGE_BYTES, readBarcodesInImage } from './barcode.ts';
 
 /** Most boarding passes one account can hold on a flight. */
 export const MAX_PASSES = 4;
+/** Most results of a search by name. */
+export const SEARCH_LIMIT = 5;
 
 type PaxView = { id: number; name: string; seat: string; pref: Pref; willing: boolean };
 
@@ -46,8 +48,12 @@ export interface FlightView {
   me: PaxView;
   /** Every passenger this account holds on the flight, `me` first. */
   mine: PaxView[];
-  /** Everyone on the flight (name and seat), for the seat map and the companion search. */
-  pax: { id: number; name: string; seat: string; bot: boolean }[];
+  /**
+   * Everyone on the flight, for the seat map. Privacy: `name` only for people travelling with me
+   * (my passengers and my group, linked by "who I want to sit next to"), null for everyone else.
+   * Strangers in a swap are described by their seat. Search by name: GET /flights/:id/search.
+   */
+  pax: { id: number; name: string | null; seat: string; bot: boolean }[];
   /** The open proposal that involves one of my passengers, if any. */
   proposal: Proposal | null;
   /** The group of my first passenger (with my other passengers and who I want to sit with). */
@@ -106,7 +112,10 @@ function view(db: DB, row: FlightRow, st: FlightState, mine: number[]): FlightVi
     return { id: p.id, name: p.name, seat: p.seat, pref: p.pref, willing: p.willing };
   };
   const mem = members(db, row.id);
-  const g = groups(st).find((x) => x.members.includes(mine[0]));
+  const all = groups(st);
+  const g = all.find((x) => x.members.includes(mine[0]));
+  // Names I may see: my passengers and the groups they are in.
+  const known = new Set(mine.concat(all.filter((x) => x.members.some((id) => mine.includes(id))).flatMap((x) => x.members)));
   return {
     id: row.id,
     flight: `${row.carrier} ${row.number}`,
@@ -118,7 +127,7 @@ function view(db: DB, row: FlightRow, st: FlightState, mine: number[]): FlightVi
     demo: row.demo === 1,
     me: pv(mine[0]),
     mine: mine.map(pv),
-    pax: st.pax.map((p) => ({ id: p.id, name: p.name, seat: p.seat, bot: !mem.has(p.id) })),
+    pax: st.pax.map((p) => ({ id: p.id, name: known.has(p.id) ? p.name : null, seat: p.seat, bot: !mem.has(p.id) })),
     proposal: mine.map((id) => proposalFor(st, id)).find(Boolean) ?? null,
     group: g ? { members: g.members, anchors: g.anchors, together: satisfied(st, g), waiting: st.waiting[g.key] ?? null } : null,
   };
@@ -356,6 +365,22 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
       return reply();
     });
   };
+
+  /**
+   * Find the person I travel with by name. Only the best few matches are returned, for a query of
+   * at least 2 letters matching the start of a name or surname, so the list of names can't be read.
+   */
+  app.get('/flights/:id/search', (c) => {
+    const q = (c.req.query('q') ?? '').trim().toLowerCase();
+    return withMyFlight(c, (st, mine) => {
+      if (q.length < 2) return c.json({ results: [] });
+      const results = st.pax
+        .filter((p) => !mine.includes(p.id) && p.name.toLowerCase().split(/[\s.]+/).some((w) => w.startsWith(q)))
+        .slice(0, SEARCH_LIMIT)
+        .map((p) => ({ id: p.id, name: p.name, seat: p.seat }));
+      return c.json({ results });
+    });
+  });
 
   /** Who I want to sit next to: a passenger on the app ({ paxId }) or a seat ({ seat }). */
   app.post('/flights/:id/companion', async (c) => {

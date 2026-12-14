@@ -16,7 +16,7 @@ const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
  */
 export default function Request() {
   const { t } = useI18n();
-  const { me, mine, flight, myProposal, myMove, paxById, answer, answerFor } = useApp();
+  const { me, mine, flight, myProposal, myMove, paxById, paxLabel, answer, answerFor } = useApp();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<unknown>(null);
   if (!me || !flight || !myProposal) return <Redirect href="/" />;
@@ -29,14 +29,15 @@ export default function Request() {
   // One of my passengers (me, or a companion whose pass I added): I answer for them.
   const forMe = mine.some((p) => p.id === move.id);
 
-  // Who asked (the group member who already agreed) and who they want to sit with.
+  // Who asked: the group member who already agreed. Named only when they travel with the person
+  // asked (the server sends no names of strangers); a stranger's group stays anonymous.
   const askerId = myProposal.moves.find((m) => m.role === 'member' && m.ok)?.id ?? myProposal.members.find((id) => id !== move.id);
-  const asker = askerId !== undefined ? paxById(askerId) : undefined;
-  const friendId = myProposal.members.find((id) => id !== askerId);
-  const friend = friendId !== undefined ? paxById(friendId)?.name.split(' ')[0] : undefined;
-  const askerFirst = asker?.name.split(' ')[0] ?? '…';
-  // I'm the friend they want to sit with, asked to move next to them.
+  const askerFirst = askerId !== undefined ? paxLabel(askerId).split(' ')[0] : '…';
+  // The friend they want to sit with, asked to move next to them.
   const imTheFriend = move.role === 'member';
+  // Demo, when a bot accepts: the person of my group the swap was for.
+  const friendId = myProposal.members.find((id) => id !== move.id && mine.some((p) => p.id === id)) ?? myProposal.members.find((id) => id !== move.id);
+  const friend = friendId !== undefined ? paxById(friendId)?.name?.split(' ')[0] : undefined;
 
   const rowsGained = parseInt(move.from, 10) - parseInt(move.to, 10);
   const sameType = typeOf(flight, move.from) === typeOf(flight, move.to);
@@ -54,7 +55,8 @@ export default function Request() {
       }
       await answerFor(who.id, yes);
       if (yes && othersPending === 0) {
-        await notifyNow(t('request.doneTitle', { name: friend ?? t('common.friend') }), t('request.doneBody', { name: who.name.split(' ')[0] }), '/confirmed');
+        await notifyNow(t('request.doneTitle', { name: friend ?? t('common.friend') }),
+          who.name ? t('request.doneBody', { name: who.name.split(' ')[0] }) : t('request.doneBodySeat', { seat: move.from }), '/confirmed');
         router.replace('/confirmed');
       } else {
         router.replace('/waiting');
@@ -73,13 +75,13 @@ export default function Request() {
 
   return (
     <Screen>
-      {!forMe ? <Chip label={t('request.viewOf', { name: who.name, seat: move.from })} color="#6b3fd6" bg="#f1ebff" />
-        : move.id !== me.id ? <Chip label={t('request.forPax', { name: who.name, seat: move.from })} color={C.blue} bg="#e8efff" /> : null}
+      {!forMe ? <Chip label={who.name ? t('request.viewOf', { name: who.name, seat: move.from }) : t('request.viewOfSeat', { seat: move.from })} color="#6b3fd6" bg="#f1ebff" />
+        : move.id !== me.id ? <Chip label={t('request.forPax', { name: paxLabel(move.id), seat: move.from })} color={C.blue} bg="#e8efff" /> : null}
       <Title style={{ fontSize: 36, lineHeight: 39 }}>{t('request.title')}</Title>
       <P style={{ fontSize: 17, lineHeight: 25 }}>
         {imTheFriend
           ? t('request.bodyMember', { me: askerFirst, seat: move.from })
-          : t('request.body', { me: askerFirst, friend: friend ?? t('request.theirFriend'), seat: move.from })}
+          : t('request.body', { seat: move.from })}
       </P>
 
       <View style={[s.row, { gap: 8 }]}>

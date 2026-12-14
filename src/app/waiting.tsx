@@ -26,6 +26,11 @@ function Step({ state, title, sub }: { state: 'done' | 'now' | 'todo'; title: st
 export default function Waiting() {
   const { t } = useI18n();
   const { me, pass, flight, companion, companionSeat, myProposal, paxById } = useApp();
+  // Strangers are described by their seat: the server does not send their names.
+  const moveText = (id: number, from: string, to: string) => {
+    const n = paxById(id)?.name;
+    return n ? t('waiting.moveNamed', { name: n, from, to }) : t('waiting.moveSeat', { from, to });
+  };
   if (!me || !pass || !flight) return <Redirect href="/" />;
   const friendSeat = companion?.seat ?? companionSeat;
   const friendName = companion?.name.split(' ')[0] ?? t('common.friend');
@@ -43,7 +48,10 @@ export default function Waiting() {
 
   const simulateNotification = async () => {
     if (!myProposal || !asked || !canSimulate) return;
-    await notifyNow(t('waiting.notifyTitle'), t('waiting.notifyBody', { me: me.name.split(' ')[0], from: pending[0].from, friend: friendName, to: pending[0].to }), '/request');
+    const body = pending[0].role === 'member'
+      ? t('waiting.notifyBodyMember', { me: me.name.split(' ')[0], from: pending[0].from, to: pending[0].to })
+      : t('waiting.notifyBody', { from: pending[0].from, to: pending[0].to });
+    await notifyNow(t('waiting.notifyTitle'), body, '/request');
     router.push('/request');
   };
 
@@ -58,7 +66,7 @@ export default function Waiting() {
           {together ? t('waiting.titleTogether', { name: friendName }) : t('waiting.titleSearching', { name: friendName })}
         </Text>
         <Card style={{ gap: 8 }}>
-          <SeatRows flight={flight} rows={rows} highlights={[{ seat: me.seat, label: t('waiting.you'), color: C.coral }, { seat: friendSeat, label: companion ? companion.name.split(' ').map((w) => w[0]).join('') : '◆', color: C.blue }]} />
+          <SeatRows flight={flight} rows={rows} highlights={[{ seat: me.seat, label: t('waiting.you'), color: C.coral }, { seat: friendSeat, label: companion ? companion.name.split(' ').map((w) => w[0]).join('').slice(0, 2) : '◆', color: C.blue }]} />
           <Text style={s.label}>{together ? t('waiting.sameRow') : t('waiting.distance', { me: me.seat, name: friendName, friend: friendSeat, count: distance })}</Text>
           <Button label={t('cabin.open')} variant="outline" onPress={() => router.push('/cabin')} />
         </Card>
@@ -71,8 +79,8 @@ export default function Waiting() {
           <Step state="done" title={t('waiting.together')} />
         ) : myProposal ? (
           <>
-            <Step state="done" title={t('waiting.found')} sub={myProposal.moves.map((m) => `${paxById(m.id)?.name ?? '…'} ${m.from} → ${m.to}`).join('\n')} />
-            <Step state="now" title={t('waiting.waitingFor', { name: asked?.name ?? '…' })} sub={t('waiting.valid')} />
+            <Step state="done" title={t('waiting.found')} sub={myProposal.moves.map((m) => moveText(m.id, m.from, m.to)).join('\n')} />
+            <Step state="now" title={asked?.name ? t('waiting.waitingFor', { name: asked.name }) : t('waiting.waitingForSeat', { seat: pending[0]?.from ?? '…' })} sub={t('waiting.valid')} />
           </>
         ) : (
           <>
@@ -84,7 +92,7 @@ export default function Waiting() {
 
         <View style={{ marginTop: 'auto', gap: 8 }}>
           {together ? <Button label={t('waiting.seePass')} variant="green" onPress={() => router.push('/confirmed')} /> : null}
-          {!together && myProposal && asked && canSimulate ? <Button label={t('waiting.simulate', { name: asked.name.split(' ')[0] })} onPress={simulateNotification} /> : null}
+          {!together && myProposal && asked && canSimulate ? <Button label={asked.name ? t('waiting.simulate', { name: asked.name.split(' ')[0] }) : t('waiting.simulateSeat', { seat: pending[0].from })} onPress={simulateNotification} /> : null}
           {!together && !myProposal ? <Button label={t('waiting.askGate')} variant="blue" onPress={() => router.push('/gate')} /> : null}
           <Button label={t('common.backToFlights')} variant="ghost" onPress={() => router.replace('/')} />
         </View>

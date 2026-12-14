@@ -35,13 +35,20 @@ interface AppState {
   /** Every passenger I hold on the flight: my own pass first, then those I added. */
   mine: FlightView['mine'];
   /** The passenger I asked to sit next to, if any. */
-  companion: Pax | undefined;
+  companion: (Pax & { name: string }) | undefined;
   /** Seat of a companion who is not on the app. */
   companionSeat: string | null;
   myProposal: Proposal | undefined;
   /** The move of one of my passengers in the open proposal, when I still have to answer it. */
   myMove: Move | undefined;
   paxById: (id: number) => Pax | undefined;
+  /**
+   * How to call a passenger: their name if they travel with me, otherwise "the passenger in 31C"
+   * (strangers' names are never sent to the phone).
+   */
+  paxLabel: (id: number) => string;
+  /** Search the person I travel with by name (2+ letters). Throws ApiError. */
+  searchPassengers: (q: string) => Promise<{ id: number; name: string; seat: string }[]>;
   /** Emails a 6-digit code. Throws ApiError. */
   startLogin: (email: string) => Promise<{ resendAfter: number }>;
   /** Checks the code; creates the account on first sign-in. Throws ApiError. */
@@ -146,14 +153,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const pr = flight.proposal;
     const own = new Set(flight.mine.map((p) => p.id));
     const mine = pr?.moves.find((m) => own.has(m.id) && !m.ok);
-    const name = (id: number) => flight.pax.find((p) => p.id === id)?.name.split(' ')[0] ?? '…';
+    const name = (id: number) => flight.pax.find((p) => p.id === id)?.name?.split(' ')[0] ?? t('common.friend');
     const key = pr ? `ask-${flight.id}-${pr.id}` : '';
     if (pr && mine && settings.notifyProposals && !notified.current.has(key)) {
       notified.current.add(key);
-      const asker = pr.moves.find((m) => m.role === 'member' && m.ok)?.id ?? pr.members.find((id) => id !== flight.me.id);
-      const friendId = pr.members.find((id) => id !== asker);
-      const friend = friendId === flight.me.id ? t('waiting.you') : friendId !== undefined ? name(friendId) : t('request.theirFriend');
-      notifyNow(t('waiting.notifyTitle'), t('waiting.notifyBody', { me: asker !== undefined ? name(asker) : '…', from: mine.from, friend, to: mine.to }), '/request').catch(() => {});
+      // Someone I travel with asks me to move next to them: their name. A stranger's group: no names.
+      const asker = pr.moves.find((m) => m.role === 'member' && m.ok)?.id ?? pr.members.find((id) => !own.has(id));
+      const body = mine.role === 'member' && asker !== undefined
+        ? t('waiting.notifyBodyMember', { me: name(asker), from: mine.from, to: mine.to })
+        : t('waiting.notifyBody', { from: mine.from, to: mine.to });
+      notifyNow(t('waiting.notifyTitle'), body, '/request').catch(() => {});
     }
     const together = !!flight.group?.together;
     if (wasTogether.current === false && together && settings.notifyProposals) {
@@ -245,6 +254,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     await joined(r.flight, r.barcode, !!opts.add);
   }, [token, joined, joinOpts]);
 
+  const searchPassengers = useCallback(async (q: string) => {
+    if (!flight || q.trim().length < 2) return [];
+    return (await api.searchPassengers(needToken(token), flight.id, q.trim())).results;
+  }, [token, flight]);
+
   const removePassenger = useCallback(async (paxId: number) => {
     const tk = needToken(token);
     if (!flight) throw new ApiError(404, 'not_on_flight', '');
@@ -287,7 +301,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AppState>(() => {
     const me = flight?.me;
     const paxById = (id: number) => flight?.pax.find((p) => p.id === id);
-    const companion = me?.pref?.kind === 'pax' ? paxById(me.pref.id) : undefined;
+    const paxLabel = (id: number) => {
+      const p = paxById(id);
+      return p?.name ?? (p ? t('common.paxInSeat', { seat: p.seat }) : '…');
+    };
+    const c = me?.pref?.kind === 'pax' ? paxById(me.pref.id) : undefined;
+    // Whoever I chose to sit with is in my group, so the server sends their name.
+    const companion = c ? { ...c, name: c.name ?? paxLabel(c.id) } : undefined;
     const myProposal = flight?.proposal ?? undefined;
     const mine = flight?.mine ?? [];
     return {
@@ -295,10 +315,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       companionSeat: me?.pref?.kind === 'seat' ? me.pref.seat : null,
       myProposal,
       myMove: myProposal?.moves.find((m) => mine.some((p) => p.id === m.id) && !m.ok),
-      paxById,
+      paxById, paxLabel, searchPassengers,
       startLogin, verifyLogin, continueAsGuest, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings,
     };
-  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, continueAsGuest, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings]);
+  }, [authReady, user, pass, settings, flight, startLogin, verifyLogin, continueAsGuest, signOut, deleteAccount, joinFlight, joinFlightFromImage, removePassenger, chooseCompanion, answer, answerFor, updateSettings, searchPassengers, t]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

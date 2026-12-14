@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, Share, Text, TextInput, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import { errorText, useI18n } from '@/i18n';
@@ -12,20 +12,25 @@ type SeatError = 'invalid' | 'own';
 
 export default function Companion() {
   const { t } = useI18n();
-  const { me, pass, flight, chooseCompanion } = useApp();
+  const { me, pass, flight, chooseCompanion, searchPassengers } = useApp();
   const [tab, setTab] = useState<Tab>('name');
   const [q, setQ] = useState('');
   const [seat, setSeat] = useState('');
   const [err, setErr] = useState<SeatError | null>(null);
   const [apiErr, setApiErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const pax = flight?.pax;
+  const [results, setResults] = useState<{ id: number; name: string; seat: string }[]>([]);
 
-  const results = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    if (needle.length < 2) return [];
-    return (pax ?? []).filter((p) => p.id !== me?.id && p.name.toLowerCase().includes(needle)).slice(0, 8);
-  }, [q, pax, me?.id]);
+  // Names of other passengers are not on the phone: the server searches them, a few at a time.
+  useEffect(() => {
+    const needle = q.trim();
+    let live = true;
+    const id = setTimeout(() => {
+      if (needle.length < 2) return setResults([]);
+      searchPassengers(needle).then((r) => { if (live) setResults(r); }).catch(() => { if (live) setResults([]); });
+    }, needle.length < 2 ? 0 : 250);
+    return () => { live = false; clearTimeout(id); };
+  }, [q, searchPassengers]);
 
   if (!me || !pass || !flight) return <Redirect href="/" />;
 
