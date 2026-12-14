@@ -65,13 +65,18 @@ export class ApiError extends Error {
   }
 }
 
+/** True in a store/EAS build, false in development (Expo Go, dev server). */
+const isRelease = typeof __DEV__ !== 'undefined' && !__DEV__;
+
 /**
- * EXPO_PUBLIC_API_URL wins if set (e.g. in .env). Otherwise, in development, use the PC that
- * serves the app: Expo Go already knows its address (hostUri), and the API runs there on port 3000.
+ * EXPO_PUBLIC_API_URL wins if set (e.g. in .env, or as an EAS environment variable for builds).
+ * Otherwise, in development, use the PC that serves the app: Expo Go already knows its address
+ * (hostUri), and the API runs there on port 3000. A release build must have it.
  */
 export function apiUrl(): string {
   const env = process.env.EXPO_PUBLIC_API_URL;
   if (env) return env.replace(/\/+$/, '');
+  if (isRelease) throw new ApiError(0, 'network', 'Build senza EXPO_PUBLIC_API_URL: impostalo su EAS per questo ambiente.');
   const host = Constants.expoConfig?.hostUri?.split(':')[0];
   return `http://${host ?? 'localhost'}:3000`;
 }
@@ -103,7 +108,9 @@ async function request<T>(method: string, path: string, opts: { body?: unknown; 
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
   } catch {
-    throw new ApiError(0, 'network', `Server non raggiungibile (${apiUrl()}). Avvia il backend con «npm run server» e controlla che PC e iPhone siano sulla stessa rete.`);
+    throw new ApiError(0, 'network', isRelease
+      ? 'Server non raggiungibile. Controlla la connessione e riprova.'
+      : `Server non raggiungibile (${apiUrl()}). Avvia il backend con «npm run server» e controlla che PC e iPhone siano sulla stessa rete.`);
   } finally {
     clearTimeout(timer);
   }

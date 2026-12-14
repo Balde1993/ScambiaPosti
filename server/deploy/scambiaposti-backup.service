@@ -1,0 +1,13 @@
+# systemd: one database backup (see scripts/backup.ts). Started every night by the timer.
+[Unit]
+Description=Scambiaposti database backup
+
+[Service]
+Type=oneshot
+User=scambiaposti
+WorkingDirectory=/opt/scambiaposti/server
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning scripts/backup.ts
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/scambiaposti/server/data

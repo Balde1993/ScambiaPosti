@@ -1,0 +1,11 @@
+# Caddy: HTTPS with an automatic certificate (Let's Encrypt) in front of the API.
+# Replace api.example.com with your domain, then:
+#   sudo cp server/deploy/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+api.example.com {
+	encode gzip
+	# Screenshots of boarding passes are uploaded as base64 (the API refuses images over 8 MB).
+	request_body {
+		max_size 12MB
+	}
+	reverse_proxy 127.0.0.1:3000
+}

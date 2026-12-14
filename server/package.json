@@ -11,7 +11,8 @@
     "dev": "node --watch --disable-warning=ExperimentalWarning src/index.ts",
     "start": "node --disable-warning=ExperimentalWarning src/index.ts",
     "test": "node --disable-warning=ExperimentalWarning --test src/**/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

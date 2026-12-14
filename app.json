@@ -8,16 +8,19 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true,
+      "supportsTablet": false,
       "infoPlist": {
-        "CFBundleAllowMixedLocalizations": true
-      }
+        "CFBundleAllowMixedLocalizations": true,
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "bundleIdentifier": "it.scambiaposti.app"
     },
     "locales": {
       "it": "./locales/it.json",
       "en": "./locales/en.json"
     },
     "android": {
+      "package": "it.scambiaposti.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -62,7 +65,10 @@
       [
         "expo-localization",
         {
-          "supportedLocales": ["it", "en"]
+          "supportedLocales": [
+            "it",
+            "en"
+          ]
         }
       ]
     ]

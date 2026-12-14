@@ -1,0 +1,26 @@
+# systemd: the API, started at boot and restarted if it stops.
+# Install: sudo cp server/deploy/scambiaposti.service /etc/systemd/system/
+#          sudo systemctl daemon-reload && sudo systemctl enable --now scambiaposti
+[Unit]
+Description=Scambiaposti API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=scambiaposti
+WorkingDirectory=/opt/scambiaposti/server
+# Values (AUTH_SECRET, RESEND_API_KEY, ...) are in /opt/scambiaposti/server/.env, read by the server.
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning src/index.ts
+Restart=always
+RestartSec=3
+
+# Hardening: the service can write only its data folder.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/scambiaposti/server/data
+
+[Install]
+WantedBy=multi-user.target
