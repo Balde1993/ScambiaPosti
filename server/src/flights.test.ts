@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SAMPLE_PASS, SAMPLE_PASS_WIDE } from '../../shared/bcbp.ts';
+import { DEMO_FLIGHTS, demoPass } from '../../shared/demo.ts';
+
+// The app's sample passes, dated 11 December (the test clock is the 10th).
+const SAMPLE_PASS = demoPass(DEMO_FLIGHTS[0], 'marta', new Date(2026, 11, 11));
+const SAMPLE_PASS_WIDE = demoPass(DEMO_FLIGHTS[1], 'marta', new Date(2026, 11, 11));
 import { createApp } from './app.ts';
 import { openDb } from './db.ts';
 
@@ -51,7 +55,8 @@ test('demo flight: sample pass joins a flight full of bots, and a bot answer can
   const j = await marta.join(SAMPLE_PASS);
   assert.equal(j.status, 200);
   const f = j.json.flight;
-  assert.equal(f.flight, 'XY 2381');
+  assert.equal(f.flight, 'AZ 2038');
+  assert.equal(f.cabin.examples, 'Airbus A320neo');
   assert.equal(f.demo, true);
   assert.equal(f.me.seat, '14C');
   assert.equal(f.me.name, 'Marta R.');
@@ -204,7 +209,7 @@ test('cabin layouts: the demo wide-body, and a real flight whose layout grows fr
   const s = setup();
   const marta = await s.user('marta@b.it');
   const w = (await marta.join(SAMPLE_PASS_WIDE)).json.flight;
-  assert.equal(w.flight, 'XY 1500');
+  assert.equal(w.flight, 'AZ 608');
   assert.equal(w.cabin.config, '3-3-3');
   assert.equal(w.me.seat, '24E');
   assert.ok(w.pax.some((p: any) => /[HJK]$/.test(p.seat)), 'bots fill all three blocks');
@@ -475,3 +480,32 @@ async function verifyAs(s: ReturnType<typeof setup>, email: string, token: strin
   assert.equal((await s.call('POST', '/auth/start', { email })).status, 200);
   return s.call('POST', '/auth/verify', { email, code: s.sentTo(email)! }, token);
 }
+
+test('demo: every account gets its own copy, and a real pass for the same flight number is not a demo', async () => {
+  const s = setup();
+  const a = await s.user('a@b.it');
+  const b = await s.user('b@b.it');
+  const fa = (await a.join(SAMPLE_PASS)).json.flight;
+  const jb = await b.join(SAMPLE_PASS);
+  assert.equal(jb.status, 200, 'the same sample pass works on a second account');
+  assert.notEqual(jb.json.flight.id, fa.id, 'each account has its own demo flight');
+  assert.equal(jb.json.flight.pax.filter((p: any) => !p.bot).length, 1);
+
+  // A real passenger of AZ 2038 on the same day: the real flight, empty of bots.
+  const real = await s.user('real@b.it');
+  const fr = (await real.join(pass('VERDI/ADA', '10A', { carrier: 'AZ', flight: '2038', day: '345' }))).json.flight;
+  assert.equal(fr.flight, 'AZ 2038');
+  assert.equal(fr.demo, false);
+  assert.equal(fr.pax.length, 1);
+  assert.equal(fr.cabin.guessed, true);
+});
+
+test('demo: Leo\'s sample pass is added to Marta\'s demo flight', async () => {
+  const s = setup();
+  const m = await s.user('m@b.it');
+  const f = (await m.join(SAMPLE_PASS)).json.flight;
+  const leo = demoPass(DEMO_FLIGHTS[0], 'leo', new Date(2026, 11, 11));
+  const r = await m.join(leo, { add: true, flightId: f.id });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.flight.mine.map((p: any) => p.seat).sort(), ['14C', '27E']);
+});

@@ -4,9 +4,9 @@ import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'ex
 import * as ImagePicker from 'expo-image-picker';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { errorText, useI18n } from '@/i18n';
-import {
-  parseBoardingPass, SAMPLE_COMPANION_PASS, SAMPLE_COMPANION_PASS_WIDE, SAMPLE_PASS, SAMPLE_PASS_WIDE, type ParseError,
-} from '@shared/bcbp';
+import { parseBoardingPass, type ParseError } from '@shared/bcbp';
+import { CABINS } from '@shared/cabin';
+import { DEMO_FLIGHTS, demoPass } from '@shared/demo';
 import type { JoinError } from '@shared/matcher';
 import { ApiError } from '@/api/client';
 import { useApp } from '@/state/AppState';
@@ -101,8 +101,10 @@ export default function Scan() {
     accept(data);
   };
 
-  // Demo: Leo's sample pass for the demo flight I am on.
-  const companionSample = flight?.flight === 'XY 2381' ? SAMPLE_COMPANION_PASS : flight?.flight === 'XY 1500' ? SAMPLE_COMPANION_PASS_WIDE : null;
+  // Demo: Leo's sample pass for the demo flight I am on, on the same day.
+  const myDemo = flight?.demo ? DEMO_FLIGHTS.find((d) => `${d.carrier} ${d.number}` === flight.flight) : undefined;
+  const companionSample = myDemo && flight ? demoPass(myDemo, 'leo', new Date(`${flight.date}T12:00:00`)) : null;
+  const city = (code: string) => t(`scan.cities.${code}` as 'scan.cities.FCO');
   const outline = { borderColor: 'rgba(255,255,255,0.35)' };
   const note = { color: '#b8c4d6', fontSize: 13, textAlign: 'center' as const };
 
@@ -147,16 +149,21 @@ export default function Scan() {
           companionSample ? (
             <>
               <Button label={t('scan.useSampleCompanion')} variant="outline" style={outline} disabled={busy} onPress={() => accept(companionSample)} />
-              <Text style={note}>{t('scan.sampleCompanionNote', { seat: flight?.flight === 'XY 1500' ? '40H' : '27E' })}</Text>
+              <Text style={note}>{t('scan.sampleCompanionNote', { seat: myDemo?.companionSeat ?? '' })}</Text>
             </>
           ) : null
         ) : (
-          <>
-            <Button label={t('scan.useSample')} variant="outline" style={outline} disabled={busy} onPress={() => accept(SAMPLE_PASS)} />
-            <Text style={note}>{t('scan.sampleNote')}</Text>
-            <Button label={t('scan.useSampleWide')} variant="outline" style={outline} disabled={busy} onPress={() => accept(SAMPLE_PASS_WIDE)} />
-            <Text style={note}>{t('scan.sampleWideNote')}</Text>
-          </>
+          <View style={{ gap: 8, borderTopWidth: 1, borderColor: 'rgba(255,255,255,0.15)', paddingTop: 14 }}>
+            <Text accessibilityRole="header" style={{ color: C.white, fontSize: 18, fontWeight: '800' }}>{t('scan.demoTitle')}</Text>
+            <Text style={{ color: '#b8c4d6', fontSize: 14, lineHeight: 20 }}>{t('scan.demoIntro')}</Text>
+            {DEMO_FLIGHTS.map((d) => (
+              <View key={d.key} style={{ gap: 4 }}>
+                <Button label={t('scan.demoButton', { flight: `${d.carrier} ${d.number}`, from: city(d.from), to: city(d.to) })} variant="outline" style={outline} disabled={busy}
+                  onPress={() => accept(demoPass(d, 'marta'))} />
+                <Text style={note}>{t('scan.demoNote', { airline: d.airline, aircraft: d.aircraft, config: CABINS[d.cabin].config, seat: d.sampleSeat })}</Text>
+              </View>
+            ))}
+          </View>
         )}
       </View>
     </Screen>

@@ -8,7 +8,7 @@ import { parseBoardingPass } from '../../shared/bcbp.ts';
 import { cabinRows, guessCabin, seatExists, type Cabin } from '../../shared/cabin.ts';
 import type { AppEnv } from './app.ts';
 import type { DB } from './db.ts';
-import { createDemoFlight, demoFlightFor } from './demo.ts';
+import { createDemoFlight, demoFlightFor, isDemoPass } from './demo.ts';
 import { MAX_IMAGE_BYTES, readBarcodesInImage } from './barcode.ts';
 
 /**
@@ -276,8 +276,10 @@ export function registerFlightRoutes(app: Hono<AppEnv>, db: DB, now: () => numbe
     const user = c.get('user');
     const number = pass.flightNumber.replace(/^0+/, '') || '0';
     const date = isoDate(pass.date);
-    const flightId = `${pass.carrier}${number}-${date}`;
-    const demo = demoFlightFor(pass.carrier, number);
+    // A sample pass opens this account's private copy of the demo flight; a real pass for the
+    // same flight number always goes to the real flight.
+    const demo = isDemoPass(pass) ? demoFlightFor(pass.carrier, number) : null;
+    const flightId = demo ? `demo-${user.id}-${pass.carrier}${number}-${date}` : `${pass.carrier}${number}-${date}`;
     // The pass has the day but not the year: a day already gone means a flight that has left.
     // Demo flights are exempt, so the sample passes keep working all year.
     if (!demo && date < isoDate(new Date(t))) return err(c, 409, 'flight_departed', { date });
